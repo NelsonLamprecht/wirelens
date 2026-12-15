@@ -1,0 +1,14 @@
+<Project>
+  <!-- Applies to every project in the repo. -->
+  <PropertyGroup>
+    <!-- Run the .editorconfig code-style rules during build so violations marked as errors
+         (braces, statement placement, formatting) fail the build locally and in CI. -->
+    <EnforceCodeStyleInBuild>true</EnforceCodeStyleInBuild>
+
+    <!-- Built-in .NET code-quality analyzers (CAxxxx), "Recommended" rule set for the current SDK.
+         Their findings are errors, so new bugs-in-waiting (culture issues, undisposed resources,
+         ignored native return codes, ...) block the build. -->
+    <AnalysisMode>Recommended</AnalysisMode>
+    <CodeAnalysisTreatWarningsAsErrors>true</CodeAnalysisTreatWarningsAsErrors>
+  </PropertyGroup>
+</Project>

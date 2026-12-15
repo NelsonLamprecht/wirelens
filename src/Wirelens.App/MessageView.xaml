@@ -1,0 +1,157 @@
+<?xml version="1.0" encoding="utf-8"?>
+<UserControl
+    x:Class="Wirelens.App.MessageView"
+    xmlns="http://schemas.microsoft.com/winfx/2006/xaml/presentation"
+    xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml"
+    xmlns:local="using:Wirelens.App">
+
+    <Grid
+        Padding="12,6,12,12"
+        Background="{ThemeResource CardBackgroundFillColorDefaultBrush}"
+        BorderBrush="{ThemeResource CardStrokeColorDefaultBrush}"
+        BorderThickness="1"
+        CornerRadius="8"
+        RowSpacing="6">
+        <Grid.RowDefinitions>
+            <RowDefinition Height="Auto" />
+            <RowDefinition Height="Auto" />
+            <RowDefinition Height="*" />
+        </Grid.RowDefinitions>
+
+        <!-- Title, one-line summary and tabs -->
+        <Grid ColumnSpacing="12">
+            <Grid.ColumnDefinitions>
+                <ColumnDefinition Width="Auto" />
+                <ColumnDefinition Width="*" />
+                <ColumnDefinition Width="Auto" />
+            </Grid.ColumnDefinitions>
+            <TextBlock
+                x:Name="TitleText"
+                VerticalAlignment="Center"
+                Style="{StaticResource BodyStrongTextBlockStyle}" />
+            <TextBlock
+                x:Name="SummaryText"
+                Grid.Column="1"
+                VerticalAlignment="Center"
+                FontFamily="{StaticResource MonoFont}"
+                FontSize="12"
+                Foreground="{ThemeResource TextFillColorSecondaryBrush}"
+                IsTextSelectionEnabled="True"
+                TextTrimming="CharacterEllipsis" />
+            <SelectorBar
+                x:Name="Tabs"
+                Grid.Column="2"
+                SelectionChanged="Tabs_SelectionChanged">
+                <SelectorBarItem x:Name="HeadersTab" IsSelected="True" Text="Headers" />
+                <SelectorBarItem x:Name="BodyTab" Text="Body" />
+                <SelectorBarItem x:Name="RawTab" Text="Raw" />
+            </SelectorBar>
+        </Grid>
+
+        <InfoBar
+            x:Name="NoteBar"
+            Grid.Row="1"
+            IsClosable="False"
+            IsOpen="False" />
+
+        <Grid Grid.Row="2">
+            <TextBlock
+                x:Name="EmptyText"
+                HorizontalAlignment="Center"
+                VerticalAlignment="Center"
+                Foreground="{ThemeResource TextFillColorTertiaryBrush}"
+                TextAlignment="Center"
+                TextWrapping="Wrap" />
+
+            <!-- Headers -->
+            <ListView
+                x:Name="HeadersList"
+                IsItemClickEnabled="False"
+                SelectionMode="None"
+                Visibility="Collapsed">
+                <ListView.ItemContainerStyle>
+                    <Style BasedOn="{StaticResource DefaultListViewItemStyle}" TargetType="ListViewItem">
+                        <Setter Property="MinHeight" Value="0" />
+                        <Setter Property="Padding" Value="8,3" />
+                        <Setter Property="Margin" Value="0" />
+                        <Setter Property="HorizontalContentAlignment" Value="Stretch" />
+                    </Style>
+                </ListView.ItemContainerStyle>
+                <ListView.ItemTemplate>
+                    <DataTemplate x:DataType="local:HeaderItem">
+                        <Grid ColumnSpacing="12">
+                            <Grid.ColumnDefinitions>
+                                <ColumnDefinition Width="150" />
+                                <ColumnDefinition Width="*" />
+                            </Grid.ColumnDefinitions>
+                            <TextBlock
+                                FontSize="13"
+                                FontWeight="SemiBold"
+                                IsTextSelectionEnabled="True"
+                                Text="{x:Bind Name}"
+                                TextWrapping="Wrap" />
+                            <TextBlock
+                                Grid.Column="1"
+                                FontFamily="{StaticResource MonoFont}"
+                                FontSize="12"
+                                IsTextSelectionEnabled="True"
+                                Text="{x:Bind Value}"
+                                TextWrapping="Wrap" />
+                        </Grid>
+                    </DataTemplate>
+                </ListView.ItemTemplate>
+            </ListView>
+
+            <!-- Body -->
+            <Grid
+                x:Name="BodyPanel"
+                RowSpacing="6"
+                Visibility="Collapsed">
+                <Grid.RowDefinitions>
+                    <RowDefinition Height="Auto" />
+                    <RowDefinition Height="*" />
+                </Grid.RowDefinitions>
+                <TextBlock
+                    x:Name="BodyInfo"
+                    FontSize="12"
+                    Foreground="{ThemeResource TextFillColorSecondaryBrush}"
+                    TextWrapping="Wrap" />
+                <TextBox
+                    x:Name="BodyText"
+                    Grid.Row="1"
+                    AcceptsReturn="True"
+                    FontFamily="{StaticResource MonoFont}"
+                    FontSize="12"
+                    IsReadOnly="True"
+                    IsSpellCheckEnabled="False"
+                    ScrollViewer.VerticalScrollBarVisibility="Auto"
+                    TextWrapping="Wrap" />
+                <ScrollViewer
+                    x:Name="ImagePanel"
+                    Grid.Row="1"
+                    HorizontalScrollBarVisibility="Auto"
+                    VerticalScrollBarVisibility="Auto"
+                    Visibility="Collapsed"
+                    ZoomMode="Enabled">
+                    <Image
+                        x:Name="BodyImage"
+                        HorizontalAlignment="Left"
+                        VerticalAlignment="Top"
+                        Stretch="None" />
+                </ScrollViewer>
+            </Grid>
+
+            <!-- Raw -->
+            <TextBox
+                x:Name="RawText"
+                AcceptsReturn="True"
+                FontFamily="{StaticResource MonoFont}"
+                FontSize="12"
+                IsReadOnly="True"
+                IsSpellCheckEnabled="False"
+                ScrollViewer.VerticalScrollBarVisibility="Auto"
+                TextWrapping="Wrap"
+                Visibility="Collapsed" />
+        </Grid>
+    </Grid>
+</UserControl>

@@ -1,0 +1,309 @@
+<?xml version="1.0" encoding="utf-8"?>
+<Window
+    x:Class="Wirelens.App.MainWindow"
+    xmlns="http://schemas.microsoft.com/winfx/2006/xaml/presentation"
+    xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml"
+    xmlns:local="using:Wirelens.App"
+    Title="wirelens">
+
+    <Grid>
+        <Grid.RowDefinitions>
+            <RowDefinition Height="44" />
+            <RowDefinition Height="Auto" />
+            <RowDefinition Height="Auto" />
+            <RowDefinition Height="*" />
+            <RowDefinition Height="Auto" />
+        </Grid.RowDefinitions>
+
+        <!-- Custom title bar (drag region) -->
+        <Grid x:Name="AppTitleBar" Padding="16,0,0,0">
+            <StackPanel
+                VerticalAlignment="Center"
+                Orientation="Horizontal"
+                Spacing="10">
+                <FontIcon
+                    FontSize="16"
+                    Foreground="{ThemeResource AccentTextFillColorPrimaryBrush}"
+                    Glyph="&#xE774;" />
+                <TextBlock
+                    VerticalAlignment="Center"
+                    Style="{StaticResource CaptionTextBlockStyle}"
+                    Text="wirelens" />
+            </StackPanel>
+        </Grid>
+
+        <!-- Toolbar -->
+        <Grid
+            Grid.Row="1"
+            Padding="12,0,12,10"
+            ColumnSpacing="12">
+            <Grid.ColumnDefinitions>
+                <ColumnDefinition Width="Auto" />
+                <ColumnDefinition Width="Auto" />
+                <ColumnDefinition Width="Auto" />
+                <ColumnDefinition Width="*" />
+                <ColumnDefinition Width="Auto" />
+            </Grid.ColumnDefinitions>
+
+            <SelectorBar
+                x:Name="ViewSwitcher"
+                VerticalAlignment="Center"
+                SelectionChanged="ViewSwitcher_SelectionChanged">
+                <SelectorBarItem x:Name="TrafficTab" IsSelected="True" Text="Traffic" />
+                <SelectorBarItem x:Name="MediaTab" Text="Media" />
+            </SelectorBar>
+
+            <StackPanel Grid.Column="1" Orientation="Horizontal" Spacing="8">
+                <ToggleButton
+                    x:Name="CaptureToggle"
+                    Click="CaptureToggle_Click"
+                    ToolTipService.ToolTip="Route this PC's web traffic through wirelens by setting the Windows system proxy">
+                    <StackPanel Orientation="Horizontal" Spacing="8">
+                        <FontIcon
+                            x:Name="CaptureIcon"
+                            FontSize="14"
+                            Glyph="&#xE7C8;" />
+                        <TextBlock x:Name="CaptureText" Text="Capture" />
+                    </StackPanel>
+                </ToggleButton>
+
+                <ToggleButton
+                    x:Name="DecryptToggle"
+                    Click="DecryptToggle_Click"
+                    ToolTipService.ToolTip="Decrypt HTTPS so you can see URLs, headers and bodies inside encrypted connections">
+                    <StackPanel Orientation="Horizontal" Spacing="8">
+                        <FontIcon FontSize="14" Glyph="&#xE785;" />
+                        <TextBlock Text="Decrypt HTTPS" />
+                    </StackPanel>
+                </ToggleButton>
+            </StackPanel>
+
+            <StackPanel
+                x:Name="TrafficTools"
+                Grid.Column="2"
+                Orientation="Horizontal"
+                Spacing="8">
+                <Button Click="Clear_Click" ToolTipService.ToolTip="Remove all sessions from the list">
+                    <StackPanel Orientation="Horizontal" Spacing="8">
+                        <FontIcon FontSize="14" Glyph="&#xE74D;" />
+                        <TextBlock Text="Clear" />
+                    </StackPanel>
+                </Button>
+
+                <ToggleButton
+                    x:Name="AutoScrollToggle"
+                    IsChecked="True"
+                    ToolTipService.ToolTip="Keep the newest session in view">
+                    <StackPanel Orientation="Horizontal" Spacing="8">
+                        <FontIcon FontSize="14" Glyph="&#xE74B;" />
+                        <TextBlock Text="Auto-scroll" />
+                    </StackPanel>
+                </ToggleButton>
+            </StackPanel>
+
+            <TextBox
+                x:Name="FilterBox"
+                Grid.Column="3"
+                MaxWidth="560"
+                HorizontalAlignment="Stretch"
+                PlaceholderText="Filter by URL, method, status, type or process"
+                TextChanged="FilterBox_TextChanged" />
+
+            <DropDownButton Grid.Column="4">
+                <StackPanel Orientation="Horizontal" Spacing="8">
+                    <FontIcon FontSize="14" Glyph="&#xEB95;" />
+                    <TextBlock Text="Certificate" />
+                </StackPanel>
+                <DropDownButton.Flyout>
+                    <MenuFlyout Placement="BottomEdgeAlignedRight">
+                        <MenuFlyoutItem Click="TrustCertificate_Click" Text="Trust wirelens root certificate">
+                            <MenuFlyoutItem.Icon>
+                                <FontIcon Glyph="&#xE73E;" />
+                            </MenuFlyoutItem.Icon>
+                        </MenuFlyoutItem>
+                        <MenuFlyoutItem Click="RemoveCertificate_Click" Text="Remove from trusted roots">
+                            <MenuFlyoutItem.Icon>
+                                <FontIcon Glyph="&#xE711;" />
+                            </MenuFlyoutItem.Icon>
+                        </MenuFlyoutItem>
+                        <MenuFlyoutSeparator />
+                        <MenuFlyoutItem Click="ExportCertificate_Click" Text="Save certificate to Desktop">
+                            <MenuFlyoutItem.Icon>
+                                <FontIcon Glyph="&#xE896;" />
+                            </MenuFlyoutItem.Icon>
+                        </MenuFlyoutItem>
+                        <MenuFlyoutItem Click="OpenDataFolder_Click" Text="Open wirelens data folder">
+                            <MenuFlyoutItem.Icon>
+                                <FontIcon Glyph="&#xE838;" />
+                            </MenuFlyoutItem.Icon>
+                        </MenuFlyoutItem>
+                    </MenuFlyout>
+                </DropDownButton.Flyout>
+            </DropDownButton>
+        </Grid>
+
+        <InfoBar
+            x:Name="Banner"
+            Grid.Row="2"
+            Margin="12,0,12,10"
+            IsClosable="True"
+            IsOpen="False" />
+
+        <!-- Media tab -->
+        <local:MediaView
+            x:Name="MediaPanel"
+            Grid.Row="3"
+            Margin="12,0,12,0"
+            Visibility="Collapsed" />
+
+        <!-- Sessions + inspector -->
+        <Grid
+            x:Name="TrafficPanel"
+            Grid.Row="3"
+            Margin="12,0,12,0"
+            ColumnSpacing="12">
+            <Grid.ColumnDefinitions>
+                <ColumnDefinition Width="3*" MinWidth="420" />
+                <ColumnDefinition Width="2*" MinWidth="340" />
+            </Grid.ColumnDefinitions>
+
+            <Grid
+                Background="{ThemeResource CardBackgroundFillColorDefaultBrush}"
+                BorderBrush="{ThemeResource CardStrokeColorDefaultBrush}"
+                BorderThickness="1"
+                CornerRadius="8">
+                <Grid.RowDefinitions>
+                    <RowDefinition Height="Auto" />
+                    <RowDefinition Height="*" />
+                </Grid.RowDefinitions>
+
+                <!-- Column headers: widths match the row template below -->
+                <Grid
+                    Padding="16,8,16,8"
+                    BorderBrush="{ThemeResource CardStrokeColorDefaultBrush}"
+                    BorderThickness="0,0,0,1"
+                    ColumnSpacing="6">
+                    <Grid.ColumnDefinitions>
+                        <ColumnDefinition Width="40" />
+                        <ColumnDefinition Width="44" />
+                        <ColumnDefinition Width="16" />
+                        <ColumnDefinition Width="64" />
+                        <ColumnDefinition Width="2*" MinWidth="90" />
+                        <ColumnDefinition Width="3*" MinWidth="120" />
+                        <ColumnDefinition Width="56" />
+                        <ColumnDefinition Width="64" />
+                        <ColumnDefinition Width="60" />
+                        <ColumnDefinition Width="*" MaxWidth="150" />
+                    </Grid.ColumnDefinitions>
+                    <TextBlock Style="{StaticResource CaptionTextBlockStyle}" Foreground="{ThemeResource TextFillColorSecondaryBrush}" Text="#" TextWrapping="NoWrap" />
+                    <TextBlock Grid.Column="1" Style="{StaticResource CaptionTextBlockStyle}" Foreground="{ThemeResource TextFillColorSecondaryBrush}" Text="Result" TextWrapping="NoWrap" TextTrimming="CharacterEllipsis" />
+                    <TextBlock Grid.Column="3" Style="{StaticResource CaptionTextBlockStyle}" Foreground="{ThemeResource TextFillColorSecondaryBrush}" Text="Method" TextWrapping="NoWrap" TextTrimming="CharacterEllipsis" />
+                    <TextBlock Grid.Column="4" Style="{StaticResource CaptionTextBlockStyle}" Foreground="{ThemeResource TextFillColorSecondaryBrush}" Text="Host" TextWrapping="NoWrap" TextTrimming="CharacterEllipsis" />
+                    <TextBlock Grid.Column="5" Style="{StaticResource CaptionTextBlockStyle}" Foreground="{ThemeResource TextFillColorSecondaryBrush}" Text="Path" TextWrapping="NoWrap" TextTrimming="CharacterEllipsis" />
+                    <TextBlock Grid.Column="6" Style="{StaticResource CaptionTextBlockStyle}" Foreground="{ThemeResource TextFillColorSecondaryBrush}" Text="Type" TextWrapping="NoWrap" TextTrimming="CharacterEllipsis" />
+                    <TextBlock Grid.Column="7" Style="{StaticResource CaptionTextBlockStyle}" Foreground="{ThemeResource TextFillColorSecondaryBrush}" Text="Size" TextWrapping="NoWrap" TextTrimming="CharacterEllipsis" HorizontalAlignment="Right" />
+                    <TextBlock Grid.Column="8" Style="{StaticResource CaptionTextBlockStyle}" Foreground="{ThemeResource TextFillColorSecondaryBrush}" Text="Time" TextWrapping="NoWrap" TextTrimming="CharacterEllipsis" HorizontalAlignment="Right" />
+                    <TextBlock Grid.Column="9" Style="{StaticResource CaptionTextBlockStyle}" Foreground="{ThemeResource TextFillColorSecondaryBrush}" Text="Process" TextWrapping="NoWrap" TextTrimming="CharacterEllipsis" />
+                </Grid>
+
+                <ListView
+                    x:Name="SessionList"
+                    Grid.Row="1"
+                    Padding="0,4"
+                    RightTapped="SessionList_RightTapped"
+                    SelectionChanged="SessionList_SelectionChanged"
+                    SelectionMode="Single">
+                    <ListView.ContextFlyout>
+                        <MenuFlyout>
+                            <MenuFlyoutItem Click="CopyUrl_Click" Text="Copy URL">
+                                <MenuFlyoutItem.Icon>
+                                    <FontIcon Glyph="&#xE8C8;" />
+                                </MenuFlyoutItem.Icon>
+                            </MenuFlyoutItem>
+                            <MenuFlyoutItem Click="FilterHost_Click" Text="Show only this host">
+                                <MenuFlyoutItem.Icon>
+                                    <FontIcon Glyph="&#xE71C;" />
+                                </MenuFlyoutItem.Icon>
+                            </MenuFlyoutItem>
+                        </MenuFlyout>
+                    </ListView.ContextFlyout>
+                    <ListView.ItemContainerStyle>
+                        <Style BasedOn="{StaticResource DefaultListViewItemStyle}" TargetType="ListViewItem">
+                            <Setter Property="MinHeight" Value="30" />
+                            <Setter Property="Margin" Value="4,1" />
+                            <Setter Property="Padding" Value="12,0" />
+                            <Setter Property="HorizontalContentAlignment" Value="Stretch" />
+                        </Style>
+                    </ListView.ItemContainerStyle>
+                    <ListView.ItemTemplate>
+                        <DataTemplate x:DataType="local:SessionViewModel">
+                            <Grid Background="Transparent" ColumnSpacing="6">
+                                <Grid.ColumnDefinitions>
+                                    <ColumnDefinition Width="40" />
+                                    <ColumnDefinition Width="44" />
+                                    <ColumnDefinition Width="16" />
+                                    <ColumnDefinition Width="64" />
+                                    <ColumnDefinition Width="2*" MinWidth="90" />
+                                    <ColumnDefinition Width="3*" MinWidth="120" />
+                                    <ColumnDefinition Width="56" />
+                                    <ColumnDefinition Width="64" />
+                                    <ColumnDefinition Width="60" />
+                                    <ColumnDefinition Width="*" MaxWidth="150" />
+                                </Grid.ColumnDefinitions>
+
+                                <TextBlock VerticalAlignment="Center" FontSize="12" Foreground="{ThemeResource TextFillColorTertiaryBrush}" Text="{x:Bind IdText}" />
+                                <TextBlock Grid.Column="1" VerticalAlignment="Center" FontSize="13" FontWeight="SemiBold" Foreground="{x:Bind ResultBrush, Mode=OneWay}" Text="{x:Bind ResultText, Mode=OneWay}" />
+                                <FontIcon Grid.Column="2" VerticalAlignment="Center" FontSize="12" Foreground="{ThemeResource TextFillColorSecondaryBrush}" Glyph="{x:Bind KindGlyph, Mode=OneWay}" ToolTipService.ToolTip="{x:Bind KindDescription, Mode=OneWay}" />
+                                <TextBlock Grid.Column="3" VerticalAlignment="Center" FontSize="13" Text="{x:Bind Method}" />
+                                <TextBlock Grid.Column="4" VerticalAlignment="Center" FontSize="13" Text="{x:Bind Host}" TextTrimming="CharacterEllipsis" ToolTipService.ToolTip="{x:Bind Host}" />
+                                <TextBlock Grid.Column="5" VerticalAlignment="Center" FontSize="13" Foreground="{ThemeResource TextFillColorSecondaryBrush}" Text="{x:Bind Path, Mode=OneWay}" TextTrimming="CharacterEllipsis" ToolTipService.ToolTip="{x:Bind Url}" />
+                                <TextBlock Grid.Column="6" VerticalAlignment="Center" FontSize="12" Foreground="{ThemeResource TextFillColorSecondaryBrush}" Text="{x:Bind TypeText, Mode=OneWay}" TextTrimming="CharacterEllipsis" />
+                                <TextBlock Grid.Column="7" HorizontalAlignment="Right" VerticalAlignment="Center" FontSize="12" Text="{x:Bind SizeText, Mode=OneWay}" />
+                                <TextBlock Grid.Column="8" HorizontalAlignment="Right" VerticalAlignment="Center" FontSize="12" Foreground="{ThemeResource TextFillColorSecondaryBrush}" Text="{x:Bind TimeText, Mode=OneWay}" />
+                                <TextBlock Grid.Column="9" VerticalAlignment="Center" FontSize="12" Foreground="{ThemeResource TextFillColorSecondaryBrush}" Text="{x:Bind ProcessText}" TextTrimming="CharacterEllipsis" />
+                            </Grid>
+                        </DataTemplate>
+                    </ListView.ItemTemplate>
+                </ListView>
+
+                <TextBlock
+                    x:Name="EmptyListText"
+                    Grid.Row="1"
+                    Margin="24"
+                    HorizontalAlignment="Center"
+                    VerticalAlignment="Center"
+                    Foreground="{ThemeResource TextFillColorTertiaryBrush}"
+                    Text="Waiting for traffic… Open a website or app to see its requests here."
+                    TextAlignment="Center"
+                    TextWrapping="Wrap" />
+            </Grid>
+
+            <Grid Grid.Column="1" RowSpacing="12">
+                <Grid.RowDefinitions>
+                    <RowDefinition Height="*" />
+                    <RowDefinition Height="*" />
+                </Grid.RowDefinitions>
+                <local:MessageView x:Name="RequestView" />
+                <local:MessageView x:Name="ResponseView" Grid.Row="1" />
+            </Grid>
+        </Grid>
+
+        <!-- Status bar -->
+        <Grid Grid.Row="4" Padding="16,8" ColumnSpacing="16">
+            <Grid.ColumnDefinitions>
+                <ColumnDefinition Width="*" />
+                <ColumnDefinition Width="Auto" />
+            </Grid.ColumnDefinitions>
+            <TextBlock
+                x:Name="StatusText"
+                FontSize="12"
+                Foreground="{ThemeResource TextFillColorSecondaryBrush}"
+                TextTrimming="CharacterEllipsis" />
+            <TextBlock
+                x:Name="CountText"
+                Grid.Column="1"
+                FontSize="12"
+                Foreground="{ThemeResource TextFillColorSecondaryBrush}" />
+        </Grid>
+    </Grid>
+</Window>

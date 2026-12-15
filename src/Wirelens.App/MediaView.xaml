@@ -1,0 +1,296 @@
+<?xml version="1.0" encoding="utf-8"?>
+<UserControl
+    x:Class="Wirelens.App.MediaView"
+    xmlns="http://schemas.microsoft.com/winfx/2006/xaml/presentation"
+    xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml"
+    xmlns:local="using:Wirelens.App">
+
+    <Grid RowSpacing="10">
+        <Grid.RowDefinitions>
+            <RowDefinition Height="Auto" />
+            <RowDefinition Height="Auto" />
+            <RowDefinition Height="*" />
+        </Grid.RowDefinitions>
+
+        <!-- Media toolbar -->
+        <Grid ColumnSpacing="8">
+            <Grid.ColumnDefinitions>
+                <ColumnDefinition Width="Auto" />
+                <ColumnDefinition Width="*" />
+                <ColumnDefinition Width="Auto" />
+            </Grid.ColumnDefinitions>
+            <StackPanel Orientation="Horizontal" Spacing="8">
+                <ToggleButton
+                    x:Name="CaptureMediaToggle"
+                    Click="CaptureMediaToggle_Click"
+                    ToolTipService.ToolTip="Save video and audio passing through the proxy so it can be previewed and saved">
+                    <StackPanel Orientation="Horizontal" Spacing="8">
+                        <FontIcon FontSize="14" Glyph="&#xE714;" />
+                        <TextBlock Text="Capture video" />
+                    </StackPanel>
+                </ToggleButton>
+                <Button Click="ClearMedia_Click" ToolTipService.ToolTip="Forget all captured videos and free the disk space (saved videos are kept)">
+                    <StackPanel Orientation="Horizontal" Spacing="8">
+                        <FontIcon FontSize="14" Glyph="&#xE74D;" />
+                        <TextBlock Text="Clear captured" />
+                    </StackPanel>
+                </Button>
+                <Button Click="OpenSaveFolder_Click" ToolTipService.ToolTip="Open the folder saved videos go to">
+                    <StackPanel Orientation="Horizontal" Spacing="8">
+                        <FontIcon FontSize="14" Glyph="&#xE838;" />
+                        <TextBlock Text="Saved videos" />
+                    </StackPanel>
+                </Button>
+                <Button x:Name="SettingsButton">
+                    <StackPanel Orientation="Horizontal" Spacing="8">
+                        <FontIcon FontSize="14" Glyph="&#xE713;" />
+                        <TextBlock Text="Settings" />
+                    </StackPanel>
+                    <Button.Flyout>
+                        <Flyout x:Name="SettingsFlyout" Placement="BottomEdgeAlignedLeft">
+                            <StackPanel Width="440" Spacing="12">
+                                <TextBlock Style="{StaticResource BodyStrongTextBlockStyle}" Text="Video settings" />
+                                <TextBox
+                                    x:Name="FfmpegBox"
+                                    Header="ffmpeg (combines video and audio, converts to MP4, makes thumbnails)"
+                                    PlaceholderText="Found automatically if it's installed" />
+                                <TextBlock
+                                    x:Name="FfmpegStatus"
+                                    FontSize="12"
+                                    Foreground="{ThemeResource TextFillColorSecondaryBrush}"
+                                    IsTextSelectionEnabled="True"
+                                    TextWrapping="Wrap" />
+                                <TextBox x:Name="SaveFolderBox" Header="Save videos to" />
+                                <Button
+                                    HorizontalAlignment="Right"
+                                    Click="ApplySettings_Click"
+                                    Content="Apply"
+                                    Style="{StaticResource AccentButtonStyle}" />
+                            </StackPanel>
+                        </Flyout>
+                    </Button.Flyout>
+                </Button>
+            </StackPanel>
+            <TextBlock
+                x:Name="CacheText"
+                Grid.Column="2"
+                VerticalAlignment="Center"
+                FontSize="12"
+                Foreground="{ThemeResource TextFillColorSecondaryBrush}" />
+        </Grid>
+
+        <InfoBar
+            x:Name="MediaBanner"
+            Grid.Row="1"
+            IsClosable="True"
+            IsOpen="False" />
+
+        <Grid Grid.Row="2" ColumnSpacing="12">
+            <Grid.ColumnDefinitions>
+                <ColumnDefinition Width="2*" MinWidth="380" />
+                <ColumnDefinition Width="3*" MinWidth="440" />
+            </Grid.ColumnDefinitions>
+
+            <!-- Captured videos -->
+            <Grid
+                Background="{ThemeResource CardBackgroundFillColorDefaultBrush}"
+                BorderBrush="{ThemeResource CardStrokeColorDefaultBrush}"
+                BorderThickness="1"
+                CornerRadius="8">
+                <ListView
+                    x:Name="MediaList"
+                    Padding="0,4"
+                    SelectionChanged="MediaList_SelectionChanged"
+                    SelectionMode="Single">
+                    <ListView.ItemContainerStyle>
+                        <Style BasedOn="{StaticResource DefaultListViewItemStyle}" TargetType="ListViewItem">
+                            <Setter Property="Margin" Value="4,2" />
+                            <Setter Property="Padding" Value="8,6" />
+                            <Setter Property="HorizontalContentAlignment" Value="Stretch" />
+                        </Style>
+                    </ListView.ItemContainerStyle>
+                    <ListView.ItemTemplate>
+                        <DataTemplate x:DataType="local:MediaItemViewModel">
+                            <Grid ColumnSpacing="12">
+                                <Grid.ColumnDefinitions>
+                                    <ColumnDefinition Width="128" />
+                                    <ColumnDefinition Width="*" />
+                                </Grid.ColumnDefinitions>
+                                <Border
+                                    Width="128"
+                                    Height="72"
+                                    Background="{ThemeResource ControlAltFillColorSecondaryBrush}"
+                                    CornerRadius="4">
+                                    <Grid>
+                                        <FontIcon
+                                            FontSize="22"
+                                            Foreground="{ThemeResource TextFillColorTertiaryBrush}"
+                                            Glyph="{x:Bind PlaceholderGlyph, Mode=OneWay}" />
+                                        <Image Source="{x:Bind Thumbnail, Mode=OneWay}" Stretch="UniformToFill" />
+                                    </Grid>
+                                </Border>
+                                <StackPanel
+                                    Grid.Column="1"
+                                    VerticalAlignment="Center"
+                                    Spacing="2">
+                                    <TextBlock
+                                        FontWeight="SemiBold"
+                                        Text="{x:Bind Title, Mode=OneWay}"
+                                        TextTrimming="CharacterEllipsis" />
+                                    <TextBlock
+                                        FontSize="12"
+                                        Foreground="{ThemeResource TextFillColorSecondaryBrush}"
+                                        Text="{x:Bind Host, Mode=OneWay}"
+                                        TextTrimming="CharacterEllipsis" />
+                                    <TextBlock
+                                        FontSize="12"
+                                        Foreground="{ThemeResource TextFillColorSecondaryBrush}"
+                                        Text="{x:Bind Summary, Mode=OneWay}"
+                                        TextTrimming="CharacterEllipsis" />
+                                    <Grid Margin="0,4,0,0" ColumnSpacing="8">
+                                        <Grid.ColumnDefinitions>
+                                            <ColumnDefinition Width="*" />
+                                            <ColumnDefinition Width="Auto" />
+                                        </Grid.ColumnDefinitions>
+                                        <ProgressBar
+                                            VerticalAlignment="Center"
+                                            Maximum="100"
+                                            Visibility="{x:Bind ProgressVisibility, Mode=OneWay}"
+                                            Value="{x:Bind Percent, Mode=OneWay}" />
+                                        <TextBlock
+                                            Grid.Column="1"
+                                            FontSize="12"
+                                            Foreground="{x:Bind StatusBrush, Mode=OneWay}"
+                                            Text="{x:Bind Status, Mode=OneWay}" />
+                                    </Grid>
+                                </StackPanel>
+                            </Grid>
+                        </DataTemplate>
+                    </ListView.ItemTemplate>
+                </ListView>
+
+                <TextBlock
+                    x:Name="EmptyMediaText"
+                    Margin="32"
+                    HorizontalAlignment="Center"
+                    VerticalAlignment="Center"
+                    Foreground="{ThemeResource TextFillColorTertiaryBrush}"
+                    TextAlignment="Center"
+                    TextWrapping="Wrap" />
+            </Grid>
+
+            <!-- Details, preview and save -->
+            <Grid
+                Grid.Column="1"
+                Padding="16"
+                Background="{ThemeResource CardBackgroundFillColorDefaultBrush}"
+                BorderBrush="{ThemeResource CardStrokeColorDefaultBrush}"
+                BorderThickness="1"
+                CornerRadius="8"
+                RowSpacing="10">
+                <Grid.RowDefinitions>
+                    <RowDefinition Height="Auto" />
+                    <RowDefinition Height="Auto" />
+                    <RowDefinition Height="Auto" />
+                    <RowDefinition Height="*" />
+                    <RowDefinition Height="Auto" />
+                </Grid.RowDefinitions>
+
+                <StackPanel Spacing="2">
+                    <TextBlock
+                        x:Name="DetailTitle"
+                        Style="{StaticResource SubtitleTextBlockStyle}"
+                        TextTrimming="CharacterEllipsis" />
+                    <TextBlock
+                        x:Name="DetailSource"
+                        FontFamily="{StaticResource MonoFont}"
+                        FontSize="12"
+                        Foreground="{ThemeResource TextFillColorSecondaryBrush}"
+                        IsTextSelectionEnabled="True"
+                        TextTrimming="CharacterEllipsis" />
+                    <TextBlock
+                        x:Name="DetailPage"
+                        FontSize="12"
+                        Foreground="{ThemeResource TextFillColorSecondaryBrush}"
+                        IsTextSelectionEnabled="True"
+                        TextTrimming="CharacterEllipsis" />
+                </StackPanel>
+
+                <InfoBar
+                    x:Name="DetailBar"
+                    Grid.Row="1"
+                    IsClosable="False"
+                    IsOpen="False" />
+
+                <Grid Grid.Row="2" ColumnSpacing="8">
+                    <Grid.ColumnDefinitions>
+                        <ColumnDefinition Width="*" />
+                        <ColumnDefinition Width="*" />
+                        <ColumnDefinition Width="Auto" />
+                    </Grid.ColumnDefinitions>
+                    <ComboBox
+                        x:Name="VideoTrackBox"
+                        HorizontalAlignment="Stretch"
+                        Header="Video quality" />
+                    <ComboBox
+                        x:Name="AudioTrackBox"
+                        Grid.Column="1"
+                        HorizontalAlignment="Stretch"
+                        Header="Audio" />
+                    <StackPanel
+                        Grid.Column="2"
+                        VerticalAlignment="Bottom"
+                        Orientation="Horizontal"
+                        Spacing="8">
+                        <Button x:Name="PreviewButton" Click="Preview_Click">
+                            <StackPanel Orientation="Horizontal" Spacing="8">
+                                <FontIcon FontSize="14" Glyph="&#xE768;" />
+                                <TextBlock Text="Preview" />
+                            </StackPanel>
+                        </Button>
+                        <Button
+                            x:Name="SaveButton"
+                            Click="Save_Click"
+                            Style="{StaticResource AccentButtonStyle}">
+                            <StackPanel Orientation="Horizontal" Spacing="8">
+                                <FontIcon FontSize="14" Glyph="&#xE74E;" />
+                                <TextBlock Text="Save video" />
+                            </StackPanel>
+                        </Button>
+                    </StackPanel>
+                </Grid>
+
+                <Grid
+                    Grid.Row="3"
+                    MinHeight="200"
+                    Background="{ThemeResource ControlAltFillColorSecondaryBrush}"
+                    CornerRadius="6">
+                    <MediaPlayerElement
+                        x:Name="Player"
+                        AreTransportControlsEnabled="True"
+                        AutoPlay="True"
+                        Stretch="Uniform" />
+                    <TextBlock
+                        x:Name="PlayerHint"
+                        Margin="24"
+                        HorizontalAlignment="Center"
+                        VerticalAlignment="Center"
+                        Foreground="{ThemeResource TextFillColorTertiaryBrush}"
+                        TextAlignment="Center"
+                        TextWrapping="Wrap" />
+                    <ProgressRing
+                        x:Name="Busy"
+                        Width="40"
+                        Height="40"
+                        IsActive="False" />
+                </Grid>
+
+                <InfoBar
+                    x:Name="ResultBar"
+                    Grid.Row="4"
+                    IsClosable="True"
+                    IsOpen="False" />
+            </Grid>
+        </Grid>
+    </Grid>
+</UserControl>

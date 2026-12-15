@@ -1,0 +1,215 @@
+name: Build
+
+on:
+  push:
+    branches: [main]
+  pull_request:
+  workflow_dispatch:
+
+# Security notes for a public repo:
+# - Runs on `pull_request` (never `pull_request_target`): code from forks gets a read-only token and
+#   no secrets. This workflow uses no secrets at all.
+# - Third-party actions are pinned to full commit SHAs (Dependabot keeps them current), and checkout
+#   does not leave the token in the working copy.
+# - Untrusted event fields (PR titles, branch names, etc.) are never interpolated into scripts.
+permissions:
+  contents: read
+
+concurrency:
+  group: build-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  engine:
+    name: Engine tests (Linux)
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    permissions:
+      contents: read
+    steps:
+      - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6.1.0
+        with:
+          persist-credentials: false
+      - uses: actions/setup-dotnet@26b0ec14cb23fa6904739307f278c14f94c95bf1 # v5.4.0
+        with:
+          global-json-file: global.json
+      - name: Install ffmpeg
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y --no-install-recommends ffmpeg
+      - name: Run engine smoke tests
+        run: tests/engine-smoke/run.sh
+      - name: Upload logs
+        if: failure()
+        uses: actions/upload-artifact@b7c566a772e6b6bfb58ed0dc250532a479d7789f # v6.0.0
+        with:
+          name: engine-smoke-logs
+          path: tests/engine-smoke/out/
+          if-no-files-found: ignore
+
+  windows:
+    name: Windows ${{ matrix.platform }}
+    runs-on: windows-latest
+    timeout-minutes: 30
+    permissions:
+      contents: read
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - platform: x64
+            rid: win-x64
+          - platform: ARM64
+            rid: win-arm64
+
+    steps:
+      - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6.1.0
+        with:
+          persist-credentials: false
+
+      - uses: actions/setup-dotnet@26b0ec14cb23fa6904739307f278c14f94c95bf1 # v5.4.0
+        with:
+          global-json-file: global.json
+
+      - name: Build engine and console app (warnings are errors)
+        run: dotnet build src/Wirelens.Cli/Wirelens.Cli.csproj -c Release
+
+      - name: Publish wirelens (WinUI app)
+        run: >
+          dotnet publish src/Wirelens.App/Wirelens.App.csproj -c Release
+          -p:Platform=${{ matrix.platform }} -r ${{ matrix.rid }} --self-contained true
+          -o publish/wirelens-${{ matrix.rid }}
+
+      - name: Publish console version
+        run: >
+          dotnet publish src/Wirelens.Cli/Wirelens.Cli.csproj -c Release
+          -r ${{ matrix.rid }} --self-contained true -p:PublishSingleFile=true
+          -o publish/wirelens-${{ matrix.rid }}/cli
+
+      # Launches the real app on the runner: catches runtime XAML/startup failures that compiling can't,
+      # checks the system proxy is set and restored, sends traffic through it, clicks through the UI
+      # with UI Automation, and takes screenshots (also printed to the log, collapsed, as base64 JPEG).
+      - name: Smoke test (launch, proxy traffic, UI, clean exit)
+        if: matrix.platform == 'x64'
+        shell: powershell
+        run: |
+          $ErrorActionPreference = 'Stop'
+          $start = Get-Date
+          $key = 'HKCU:\Software\Microsoft\Windows\CurrentVersion\Internet Settings'
+          New-Item -ItemType Directory -Force smoke | Out-Null
+          Add-Type -AssemblyName System.Windows.Forms, System.Drawing, UIAutomationClient, UIAutomationTypes
+          $A = [System.Windows.Automation.AutomationElement]
+
+          function Save-Screenshot([string]$name) {
+            $b = [System.Windows.Forms.Screen]::PrimaryScreen.Bounds
+            $bmp = New-Object System.Drawing.Bitmap $b.Width, $b.Height
+            $g = [System.Drawing.Graphics]::FromImage($bmp)
+            $g.CopyFromScreen($b.Location, [System.Drawing.Point]::Empty, $b.Size)
+            $bmp.Save((Join-Path (Resolve-Path smoke) "$name.png"), [System.Drawing.Imaging.ImageFormat]::Png)
+            $jpeg = [System.Drawing.Imaging.ImageCodecInfo]::GetImageEncoders() | Where-Object { $_.MimeType -eq 'image/jpeg' }
+            $params = New-Object System.Drawing.Imaging.EncoderParameters 1
+            $params.Param[0] = New-Object System.Drawing.Imaging.EncoderParameter ([System.Drawing.Imaging.Encoder]::Quality), 55L
+            $ms = New-Object System.IO.MemoryStream
+            $bmp.Save($ms, $jpeg, $params)
+            Write-Host "::group::Screenshot $name (base64 JPEG)"
+            Write-Host "SCREENSHOT-BEGIN $name"
+            Write-Host ([Convert]::ToBase64String($ms.ToArray()))
+            Write-Host "SCREENSHOT-END $name"
+            Write-Host '::endgroup::'
+            $g.Dispose(); $bmp.Dispose(); $ms.Dispose()
+          }
+          function Show-CrashEvents {
+            Get-WinEvent -FilterHashtable @{ LogName = 'Application'; StartTime = $start } -ErrorAction SilentlyContinue |
+              Where-Object { $_.ProviderName -in '.NET Runtime', 'Application Error', 'Windows Error Reporting' } |
+              Select-Object -First 5 | Format-List TimeCreated, ProviderName, Message | Out-String -Width 400 | Write-Host
+          }
+          function Fail([string]$message) {
+            Write-Host "::error::$message"
+            Show-CrashEvents
+            try { Save-Screenshot 'failure' } catch { }
+            exit 1
+          }
+          function Find-Element([string]$automationId) {
+            $cond = New-Object System.Windows.Automation.PropertyCondition($A::AutomationIdProperty, $automationId)
+            for ($i = 0; $i -lt 20; $i++) {
+              $e = $script:window.FindFirst([System.Windows.Automation.TreeScope]::Descendants, $cond)
+              if ($e) { return $e }
+              Start-Sleep -Milliseconds 500
+            }
+            return $null
+          }
+          function Select-Element($element) {
+            $pattern = $null
+            if ($element.TryGetCurrentPattern([System.Windows.Automation.SelectionItemPattern]::Pattern, [ref]$pattern)) { $pattern.Select(); return $true }
+            if ($element.TryGetCurrentPattern([System.Windows.Automation.InvokePattern]::Pattern, [ref]$pattern)) { $pattern.Invoke(); return $true }
+            return $false
+          }
+
+          $before = Get-ItemProperty $key
+          Write-Host "Proxy before: enable=$($before.ProxyEnable) server=$($before.ProxyServer)"
+
+          $exe = Resolve-Path 'publish/wirelens-win-x64/wirelens.exe'
+          $app = Start-Process $exe -PassThru
+          Start-Sleep -Seconds 20
+          if ($app.HasExited) { Fail "wirelens exited during startup (exit code $($app.ExitCode))." }
+
+          $during = Get-ItemProperty $key
+          Write-Host "Proxy while running: enable=$($during.ProxyEnable) server=$($during.ProxyServer)"
+          if ($during.ProxyEnable -ne 1 -or $during.ProxyServer -notlike '127.0.0.1:*') { Fail 'System proxy was not set while capturing.' }
+
+          $proxy = "http://$($during.ProxyServer)"
+          $http = curl.exe -s -o NUL -w '%{http_code}' -x $proxy http://example.com/
+          $https = curl.exe -s -o NUL -w '%{http_code}' -x $proxy https://example.com/
+          $page = (curl.exe -s "http://$($during.ProxyServer)/") -join "`n"
+          Write-Host "Through proxy: http=$http https(tunnel)=$https"
+          if ($http -ne '200' -or $https -ne '200') { Fail "Requests through the proxy failed (http=$http, https=$https)." }
+          if ($page -notmatch 'wirelens is running') { Fail "The proxy status page did not respond. Got: $page" }
+
+          # Drive the UI: maximize, open a captured request, then switch to the Media tab.
+          $cond = New-Object System.Windows.Automation.PropertyCondition($A::ProcessIdProperty, $app.Id)
+          $script:window = $A::RootElement.FindFirst([System.Windows.Automation.TreeScope]::Children, $cond)
+          if (-not $window) { Fail 'Could not find the wirelens window.' }
+          try {
+            $wp = $window.GetCurrentPattern([System.Windows.Automation.WindowPattern]::Pattern)
+            $wp.SetWindowVisualState([System.Windows.Automation.WindowVisualState]::Maximized)
+          } catch { Write-Host "::warning::Couldn't maximize: $_" }
+          Start-Sleep -Seconds 2
+          Save-Screenshot 'traffic'
+
+          $list = Find-Element 'SessionList'
+          $itemCond = New-Object System.Windows.Automation.PropertyCondition($A::ControlTypeProperty, [System.Windows.Automation.ControlType]::ListItem)
+          $item = if ($list) { $list.FindFirst([System.Windows.Automation.TreeScope]::Descendants, $itemCond) } else { $null }
+          if ($item -and (Select-Element $item)) { Start-Sleep -Seconds 2; Save-Screenshot 'inspector' }
+          else { Write-Host '::warning::Could not select a session row.' }
+          if ($app.HasExited) { Fail "wirelens crashed after selecting a session (exit code $($app.ExitCode))." }
+
+          $mediaTab = Find-Element 'MediaTab'
+          if ($mediaTab -and (Select-Element $mediaTab)) { Start-Sleep -Seconds 2; Save-Screenshot 'media' }
+          else { Write-Host '::warning::Could not open the Media tab.' }
+          if ($app.HasExited) { Fail "wirelens crashed after opening the Media tab (exit code $($app.ExitCode))." }
+
+          $null = $app.CloseMainWindow()
+          if (-not $app.WaitForExit(20000)) { $app.Kill(); Fail 'wirelens did not close within 20 seconds.' }
+
+          $after = Get-ItemProperty $key
+          Write-Host "Proxy after exit: enable=$($after.ProxyEnable) server=$($after.ProxyServer)"
+          if ($after.ProxyEnable -ne $before.ProxyEnable -or $after.ProxyServer -ne $before.ProxyServer) {
+            Fail 'System proxy settings were not restored on exit.'
+          }
+          Write-Host 'Smoke test passed.'
+
+      - name: Upload smoke test screenshots
+        if: always() && matrix.platform == 'x64'
+        uses: actions/upload-artifact@b7c566a772e6b6bfb58ed0dc250532a479d7789f # v6.0.0
+        with:
+          name: smoke-test-screenshots
+          path: smoke/
+          if-no-files-found: ignore
+          retention-days: 14
+
+      - name: Upload wirelens
+        uses: actions/upload-artifact@b7c566a772e6b6bfb58ed0dc250532a479d7789f # v6.0.0
+        with:
+          name: wirelens-${{ matrix.rid }}
+          path: publish/wirelens-${{ matrix.rid }}/
+          retention-days: 30
