@@ -16,6 +16,8 @@ namespace Wirelens.App;
 public sealed partial class MainWindow : Window
 {
     public const string WindowTitle = "wirelens";
+    // Upper bound on retained sessions (each can hold captured bodies in memory); when exceeded, the oldest
+    // tenth is dropped (see TrimOldest).
     private const int MaxSessions = 20_000;
 
     private readonly string _dataDir;
@@ -24,8 +26,12 @@ public sealed partial class MainWindow : Window
     private readonly ProxyServer _proxy;
     private readonly AppSettings _settings;
     private readonly MediaLibrary _media;
+    // The UI thread's dispatcher queue. Proxy events come from worker threads; touching XAML objects from them
+    // throws, so every handler hops onto this queue first.
     private readonly DispatcherQueue _ui;
     private readonly DispatcherQueueTimer _tunnelTimer;
+    // Restore can be triggered from several places at once (window close, process exit, unhandled exception on
+    // another thread); the lock serializes them so the backup file is read/deleted only once.
     private readonly object _restoreLock = new();
 
     private readonly List<SessionViewModel> _all = new();
@@ -40,6 +46,8 @@ public sealed partial class MainWindow : Window
         InitializeComponent();
 
         Title = WindowTitle;
+        // Draw the app's own title bar (AppTitleBar) over the caption area; the element given to SetTitleBar acts as
+        // the drag region. Mica is the translucent, wallpaper-tinted Windows 11 window material.
         ExtendsContentIntoTitleBar = true;
         SetTitleBar(AppTitleBar);
         SystemBackdrop = new MicaBackdrop();
@@ -55,10 +63,12 @@ public sealed partial class MainWindow : Window
         _proxyBackupFile = Path.Combine(_dataDir, "system-proxy-backup.json");
 
         // If wirelens was killed while capturing, the system proxy still points at it. Put it back first.
+        // (A leftover backup file is the signal: Restore deletes it after use, so its presence means a dirty exit.)
         bool recovered = TryRestoreSystemProxy();
 
         _ca = CertificateAuthority.LoadOrCreate(_dataDir);
         _proxy = new ProxyServer(new ProxyOptions()) { CertificateAuthority = _ca };
+        // Marshal to the UI thread; the Session object keeps changing on workers, so handlers re-read its state when they run.
         _proxy.SessionCreated += s => _ui.TryEnqueue(() => OnSessionCreated(s));
         _proxy.SessionUpdated += s => _ui.TryEnqueue(() => OnSessionUpdated(s));
         _proxy.InternalError += ex => Debug.WriteLine($"wirelens internal error: {ex}");
@@ -92,6 +102,7 @@ public sealed partial class MainWindow : Window
         _tunnelTimer.Start();
 
         Closed += OnClosed;
+        // Last-chance restores for exits that bypass the Closed event (a normal close also restores in OnClosed).
         AppDomain.CurrentDomain.ProcessExit += (_, _) => TryRestoreSystemProxy();
         AppDomain.CurrentDomain.UnhandledException += (_, _) => TryRestoreSystemProxy();
 
@@ -139,6 +150,7 @@ public sealed partial class MainWindow : Window
             ShowError(on ? "Couldn't set the system proxy" : "Couldn't restore the system proxy", ex.Message);
         }
 
+        // Re-read the real state instead of trusting `on`: Enable/Restore may have failed or been overridden.
         bool capturing = WindowsSystemProxy.IsPointingAt(_proxy.Address);
         CaptureToggle.IsChecked = capturing;
         CaptureIcon.Glyph = capturing ? "" : "";
@@ -153,6 +165,8 @@ public sealed partial class MainWindow : Window
         if (want && !_ca.IsRootTrusted())
         {
             DecryptToggle.IsChecked = false;
+            // A ContentDialog isn't attached to a window automatically; XamlRoot says which window to show it in
+            // (omitting it throws in WinUI 3 desktop apps).
             var dialog = new ContentDialog
             {
                 XamlRoot = Content.XamlRoot,
@@ -182,6 +196,7 @@ public sealed partial class MainWindow : Window
             DecryptToggle.IsChecked = true;
         }
 
+        // Applies to new CONNECT requests only, which is why open connections are dropped next.
         _proxy.DecryptHttps = want;
         // Existing tunnels were set up in the old mode; drop them so clients reconnect in the new one.
         _proxy.CloseAllConnections();
@@ -205,6 +220,7 @@ public sealed partial class MainWindow : Window
     {
         try
         {
+            // Adding to the CurrentUser Root store makes Windows show its own confirmation dialog (no admin rights needed).
             _ca.TrustRoot();
         }
         catch (CryptographicException)
@@ -236,6 +252,7 @@ public sealed partial class MainWindow : Window
 
         if (_all.Count > MaxSessions)
         {
+            // TrimOldest rebuilds the visible list from _all (which already includes this session), so don't add it twice.
             TrimOldest(MaxSessions / 10);
             return;
         }
@@ -274,6 +291,7 @@ public sealed partial class MainWindow : Window
         }
     }
 
+    // Open tunnels/WebSockets get no update events while bytes flow, so they are polled by _tunnelTimer instead.
     private static bool IsOpenTunnel(Session s) =>
         s.State == SessionState.Active && s.Kind is SessionKind.Tunnel or SessionKind.WebSocket;
 
@@ -290,6 +308,7 @@ public sealed partial class MainWindow : Window
 
     private void ApplyFilter()
     {
+        // Clearing the bound collection resets the ListView selection, so remember it and re-select afterwards.
         var selected = _selected;
         _visible.Clear();
         foreach (var vm in _all)
@@ -507,6 +526,7 @@ public sealed partial class MainWindow : Window
         TryRestoreSystemProxy();
         _proxy.Dispose();
         MediaPanel.Shutdown();
+        // Stop the proxy (above) before disposing the media library it feeds.
         _media.Dispose(); // deletes the cached pieces; saved videos are kept
     }
 }

@@ -18,6 +18,7 @@ public sealed class SessionViewModel(Session session) : INotifyPropertyChanged
 
     public string IdText => Session.Id.ToString(CultureInfo.InvariantCulture);
 
+    // Matches on property patterns of the Session; "Error" means no response was ever received.
     public string ResultText => Session switch
     {
         { State: SessionState.Failed, HasResponse: false } => "Error",
@@ -82,6 +83,7 @@ public sealed class SessionViewModel(Session session) : INotifyPropertyChanged
     {
         null => "",
         { TotalMilliseconds: < 1000 } d => $"{d.TotalMilliseconds:0} ms",
+        // Pattern cases are ordered from shortest to longest, so each only sees durations the previous ones didn't match.
         { TotalSeconds: < 60 } d => $"{d.TotalSeconds:0.0} s",
         var d => $"{(int)d.Value.TotalMinutes}m {d.Value.Seconds}s",
     };
@@ -115,6 +117,7 @@ public sealed class SessionViewModel(Session session) : INotifyPropertyChanged
             sub = sub[2..];
         }
 
+        // Friendly names for the Type column; "+json" is a structured-syntax suffix (e.g. application/problem+json).
         return sub switch
         {
             "javascript" or "ecmascript" => "js",

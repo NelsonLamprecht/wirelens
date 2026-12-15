@@ -30,12 +30,15 @@ public sealed class MediaItemViewModel : INotifyPropertyChanged
             ? Visibility.Visible
             : Visibility.Collapsed;
 
+    // Keys are WinUI theme resources, looked up at runtime so colours follow light/dark mode and high contrast.
     public Brush StatusBrush => ThemeBrush(
         Info.IsProtected ? "SystemFillColorCriticalBrush"
         : Info.UnsupportedReason is not null ? "SystemFillColorCautionBrush"
         : Info.Coverage is >= 0.999 ? "SystemFillColorSuccessBrush"
         : "TextFillColorSecondaryBrush");
 
+    // The string literals below are single Segoe Fluent Icons code points in the Unicode Private Use Area
+    // (they look empty in editors without that font).
     /// <summary>Shown until a thumbnail exists: padlock for protected, note for audio, film for video.</summary>
     public string PlaceholderGlyph =>
         Info.IsProtected ? ""
@@ -47,6 +50,7 @@ public sealed class MediaItemViewModel : INotifyPropertyChanged
     public void Update(MediaItemInfo info)
     {
         Info = info;
+        // An empty property name means "every property changed", so all x:Bind/Binding targets re-read their values.
         PropertyChanged?.Invoke(this, new PropertyChangedEventArgs(string.Empty));
         if (info.ThumbnailPath is not null && info.ThumbnailPath != _thumbnailPath)
         {
@@ -55,11 +59,15 @@ public sealed class MediaItemViewModel : INotifyPropertyChanged
         }
     }
 
+    // async void is acceptable here only because this is a fire-and-forget UI helper that catches all
+    // exceptions itself. Called on the UI thread, which BitmapImage requires (it is a XAML object).
     private async void LoadThumbnail(string path)
     {
         try
         {
             var bitmap = new BitmapImage();
+            // BitmapImage needs a WinRT stream; read the file fully first so the file isn't left locked, then adapt
+            // the MemoryStream with AsRandomAccessStream().
             using (var stream = new MemoryStream(await File.ReadAllBytesAsync(path)))
             {
                 await bitmap.SetSourceAsync(stream.AsRandomAccessStream());

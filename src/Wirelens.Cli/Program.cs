@@ -8,6 +8,7 @@
 //   --media DIR     capture video/audio streams; on exit (Ctrl+C) save every captured video to DIR
 //   --ffmpeg PATH   ffmpeg to use for combining tracks and thumbnails (default: found on PATH)
 
+using System.Globalization;
 using Wirelens.Core;
 using Wirelens.Core.Media;
 
@@ -19,7 +20,7 @@ for (int i = 0; i < args.Length; i++)
     switch (args[i])
     {
         case "--port" when i + 1 < args.Length:
-            port = int.Parse(args[++i]);
+            port = int.Parse(args[++i], CultureInfo.InvariantCulture);
             break;
         case "--decrypt":
             decrypt = true;
@@ -47,6 +48,8 @@ var backupFile = Path.Combine(dataDir, "system-proxy-backup.json");
 using var ca = CertificateAuthority.LoadOrCreate(dataDir);
 using var proxy = new ProxyServer(new ProxyOptions { Port = port }) { CertificateAuthority = ca, DecryptHttps = decrypt };
 
+// Proxy and media events fire on arbitrary worker threads; serialize console output (and colour changes,
+// which are process-wide state) so lines from concurrent requests don't interleave.
 var consoleLock = new object();
 
 MediaLibrary? media = null;
@@ -54,6 +57,7 @@ if (mediaDir is not null)
 {
     media = new MediaLibrary(Path.Combine(dataDir, "media-cache-cli")) { FfmpegPath = Ffmpeg.Locate(ffmpegPath) };
     proxy.ResponseTap = media;
+    // Media items fire ItemChanged for every captured segment; only print when the visible status line changes.
     var lastStatus = new Dictionary<int, string>();
     media.ItemChanged += item =>
     {
@@ -81,6 +85,7 @@ if (mediaDir is not null)
 }
 proxy.SessionUpdated += s =>
 {
+    // SessionUpdated also fires when response headers arrive; print only once the exchange has finished.
     if (s.State == SessionState.Active)
     {
         return;
@@ -88,7 +93,8 @@ proxy.SessionUpdated += s =>
 
     lock (consoleLock)
     {
-        var status = s.State == SessionState.Failed && !s.HasResponse ? "ERR" : s.StatusCode.ToString();
+        // A failed session with no status code never got a response from the server (DNS error, refused connection, ...).
+        var status = s.State == SessionState.Failed && !s.HasResponse ? "ERR" : s.StatusCode.ToString(CultureInfo.InvariantCulture);
         var size = s.Kind is SessionKind.Tunnel or SessionKind.WebSocket
             ? $"↑{BodyFormatter.FormatSize(s.BytesUp)} ↓{BodyFormatter.FormatSize(s.BytesDown)}"
             : BodyFormatter.FormatSize(s.ResponseBodyLength);
@@ -146,6 +152,8 @@ if (systemProxy)
     else
     {
         WindowsSystemProxy.Enable(proxy.Address, backupFile);
+        // Safety net: restores the user's proxy settings even if the process exits without reaching the normal
+        // restore path below (the original settings are also kept in the backup file for crash recovery).
         AppDomain.CurrentDomain.ProcessExit += (_, _) =>
         {
             if (OperatingSystem.IsWindows())
@@ -160,6 +168,8 @@ if (systemProxy)
 var exit = new TaskCompletionSource();
 Console.CancelKeyPress += (_, e) =>
 {
+    // Cancel = true keeps the process alive so the code after "await exit.Task" can clean up (restore the
+    // system proxy, export media) instead of being killed immediately by Ctrl+C.
     e.Cancel = true;
     exit.TrySetResult();
 };
@@ -172,6 +182,7 @@ if (systemProxy && OperatingSystem.IsWindows())
 
 if (media is not null)
 {
+    // Stop capturing new responses before exporting, so the item list doesn't change during the export.
     proxy.ResponseTap = null;
     var items = media.GetItems();
     Console.WriteLine($"Saving {items.Count} captured media item(s) to {mediaDir}…");
@@ -180,7 +191,7 @@ if (media is not null)
         Console.WriteLine($"  #{item.Id} {item.Title} [{item.Status}]");
         foreach (var t in item.Tracks)
         {
-            Console.WriteLine($"     {(t.IsAutoSelected ? "*" : " ")} {t.Kind,-6} {t.Label,-34} {t.CapturedSegments}/{t.TotalSegments?.ToString() ?? "?"} {(t.Coverage is { } c ? $"{c:P0}" : "")}");
+            Console.WriteLine($"     {(t.IsAutoSelected ? "*" : " ")} {t.Kind,-6} {t.Label,-34} {t.CapturedSegments}/{t.TotalSegments?.ToString(CultureInfo.InvariantCulture) ?? "?"} {(t.Coverage is { } c ? $"{c:P0}" : "")}");
         }
 
         if (!item.CanExport)

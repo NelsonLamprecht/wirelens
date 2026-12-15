@@ -13,6 +13,7 @@ internal enum BodyKind { None, ContentLength, Chunked, UntilClose }
 /// <summary>Minimal HTTP/1.x message parsing and body relaying.</summary>
 internal static class Http1
 {
+    // Limits protect the proxy from memory exhaustion by malformed or hostile peers.
     private const int MaxLineLength = 64 * 1024;
     private const int MaxHeaderBytes = 256 * 1024;
     private const int MaxHeaderCount = 500;
@@ -35,6 +36,8 @@ internal static class Http1
             }
         } while (line.Length == 0);
 
+        // Request line is "METHOD SP request-target SP HTTP-version". The target is kept as a raw string
+        // (not System.Uri) so it can be forwarded byte-for-byte; Uri would normalize/escape it.
         var parts = line.Split(' ');
         if (parts.Length != 3 || !parts[2].StartsWith("HTTP/", StringComparison.Ordinal))
         {
@@ -53,6 +56,8 @@ internal static class Http1
             return null;
         }
 
+        // Status line is "HTTP-version SP status-code SP reason-phrase". The reason phrase may contain
+        // spaces (hence the limit of 3 parts) and may legally be empty or absent.
         var parts = line.Split(' ', 3);
         if (parts.Length < 2 || !parts[0].StartsWith("HTTP/", StringComparison.Ordinal) ||
             !int.TryParse(parts[1], NumberStyles.None, CultureInfo.InvariantCulture, out int status))
@@ -69,6 +74,7 @@ internal static class Http1
         var headers = new HeaderList();
         int total = 0;
         string? lastName = null;
+        // Headers are collected first and added together once the blank line (end of header block) is seen.
         var pending = new List<KeyValuePair<string, string>>();
 
         while (true)
@@ -89,6 +95,8 @@ internal static class Http1
             if ((line[0] == ' ' || line[0] == '\t') && lastName is not null && pending.Count > 0)
             {
                 // Obsolete line folding: append to the previous header value.
+                // (obs-fold, RFC 7230 3.2.4: a line starting with space/tab continues the previous header's value.
+                // Deprecated, but old servers still send it.)
                 var prev = pending[^1];
                 pending[^1] = new(prev.Key, prev.Value + " " + line.Trim());
                 continue;
@@ -114,6 +122,8 @@ internal static class Http1
 
     public static byte[] SerializeRequestHead(string method, string target, string version, HeaderList headers)
     {
+        // Header bytes are Latin-1 (ISO-8859-1): each char maps 1:1 to a byte, so non-ASCII header
+        // bytes pass through unchanged instead of being re-encoded as UTF-8.
         var sb = new StringBuilder(512);
         sb.Append(method).Append(' ').Append(target).Append(' ').Append(version).Append("\r\n");
         headers.AppendTo(sb);
@@ -124,6 +134,7 @@ internal static class Http1
     public static byte[] SerializeResponseHead(string version, int status, string reason, HeaderList headers)
     {
         var sb = new StringBuilder(512);
+        // The reason phrase is optional in HTTP/1.1 (and absent entirely in HTTP/2), so omit the space when it's empty.
         sb.Append(version).Append(' ').Append(status.ToString(CultureInfo.InvariantCulture));
         if (reason.Length > 0)
         {
@@ -136,8 +147,12 @@ internal static class Http1
         return Encoding.Latin1.GetBytes(sb.ToString());
     }
 
+    // Message framing for requests: unlike responses, a request with neither Transfer-Encoding nor
+    // Content-Length has no body (there is no "read until close" for requests, since the client
+    // still needs the connection open to receive the response).
     public static (BodyKind Kind, long Length) GetRequestFraming(HeaderList headers)
     {
+        // Transfer-Encoding: chunked takes priority over Content-Length (RFC 7230 3.3.3).
         if (headers.HasToken("Transfer-Encoding", "chunked"))
         {
             return (BodyKind.Chunked, 0);
@@ -147,8 +162,13 @@ internal static class Http1
         return cl > 0 ? (BodyKind.ContentLength, cl) : (BodyKind.None, 0);
     }
 
+    // Response body framing, in RFC 7230 3.3.3 priority order: no body at all for some messages,
+    // then chunked, then Content-Length, otherwise the body runs until the server closes the connection.
     public static (BodyKind Kind, long Length) GetResponseFraming(string requestMethod, int status, HeaderList headers)
     {
+        // These never have a body even if headers claim otherwise: responses to HEAD (they describe
+        // the body a GET would return, with its Content-Length), 1xx interim responses, 204 No Content
+        // and 304 Not Modified.
         if (string.Equals(requestMethod, "HEAD", StringComparison.OrdinalIgnoreCase) ||
             status is >= 100 and < 200 or 204 or 304)
         {
@@ -199,6 +219,7 @@ internal static class Http1
             return true;
         }
 
+        // HTTP/1.1 connections are persistent by default; HTTP/1.0 closes unless keep-alive is requested.
         if (version == "HTTP/1.0")
         {
             return !headers.HasToken("Connection", "keep-alive");
@@ -222,6 +243,7 @@ internal static class Http1
             return;
         }
 
+        // Rent a pooled buffer to avoid allocating 64 KB per message; returned in the finally block below.
         byte[] buffer = ArrayPool<byte>.Shared.Rent(64 * 1024);
         try
         {
@@ -246,6 +268,9 @@ internal static class Http1
                     }
                     break;
 
+                // Chunked encoding: repeat { chunk-size in hex [;extensions] CRLF, data, CRLF } and end
+                // with a zero-size chunk, optional trailer headers, and a blank line. The framing lines are
+                // forwarded unchanged (so the destination sees the same chunking) while only the data is captured.
                 case BodyKind.Chunked:
                     while (true)
                     {
@@ -255,6 +280,7 @@ internal static class Http1
                         await WriteLineAsync(sizeLine).ConfigureAwait(false);
 
                         var sizeText = sizeLine;
+                        // Chunk extensions ("1a;name=value") follow a semicolon and are ignored.
                         int semi = sizeText.IndexOf(';');
                         if (semi >= 0)
                         {
@@ -269,6 +295,7 @@ internal static class Http1
                         if (size == 0)
                         {
                             // Trailers, terminated by an empty line.
+                            // (Last chunk reached: trailer headers are rare, e.g. checksums.)
                             while (true)
                             {
                                 await FlushIfStarvedAsync().ConfigureAwait(false);
@@ -332,6 +359,7 @@ internal static class Http1
         }
     }
 
+    // Keeps error messages (and logs) small when a peer sends a huge malformed line.
     private static string Truncate(string s) => s.Length <= 200 ? s : s[..200] + "…";
 }
 
@@ -341,6 +369,7 @@ internal static class Http1
 /// </summary>
 internal sealed class BodyCapture(int limit, IResponseSink? sink = null)
 {
+    // Allocated lazily so bodies that are never appended (or only streamed to the sink) cost nothing.
     private MemoryStream? _data;
     private IResponseSink? _sink = sink;
 
@@ -350,6 +379,7 @@ internal sealed class BodyCapture(int limit, IResponseSink? sink = null)
     /// <summary>Tells the sink (if any) that the body ended. Safe to call more than once.</summary>
     public void CompleteSink(bool success)
     {
+        // Atomic swap-to-null guarantees Complete() runs at most once even if called concurrently.
         var s = Interlocked.Exchange(ref _sink, null);
         if (s is null)
         {

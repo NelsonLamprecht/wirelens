@@ -20,6 +20,8 @@ public sealed record MessageContent(
 {
     public string? ContentType => Headers.Get("Content-Type");
 
+    // Placeholder shown when there is nothing to display (no response yet); HasMessage=false tells the view to
+    // show EmptyText/Note instead of headers and body.
     public static MessageContent Empty(string text, string? note = null, InfoBarSeverity severity = InfoBarSeverity.Informational) =>
         new(false, "", new HeaderList(), [], 0, false, "", note, severity, text);
 

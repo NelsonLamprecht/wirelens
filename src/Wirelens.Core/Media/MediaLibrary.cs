@@ -14,13 +14,18 @@ public sealed class MediaLibrary : IResponseTap, IDisposable
 {
     private const int MaxManifestBytes = 16 * 1024 * 1024;
 
+    // One lock guards all item/track state. Events are raised after leaving the lock (see RaiseChanged callers)
+    // so subscribers can call back into the library without deadlocking.
     private readonly object _lock = new();
     private readonly MediaOptions _options;
     private readonly string _cacheDir;
     private readonly string _piecesDir;
     private readonly List<ItemState> _items = new();
     private readonly Dictionary<string, ItemState> _itemsByKey = new();
+    // Maps each HLS media-playlist URL (from a master's variants/renditions) to its track, so when the
+    // player later fetches that playlist, its segment list lands on the right track.
     private readonly Dictionary<string, (ItemState Item, SegmentListTrack Track)> _hlsTracks = new();
+    // Read/updated from several proxy threads without the lock, hence Interlocked at every access.
     private long _cacheBytes;
     private int _nextPiece;
     private int _nextItem;
@@ -81,6 +86,8 @@ public sealed class MediaLibrary : IResponseTap, IDisposable
 
     // ================================================================ capture
 
+    // Explicit interface implementation: only the proxy calls this. Playlists and manifests are buffered whole
+    // and parsed on completion; media pieces are streamed straight to disk because they can be large.
     IResponseSink? IResponseTap.OpenSink(Session session)
     {
         if (!Enabled || _disposed)
@@ -122,6 +129,8 @@ public sealed class MediaLibrary : IResponseTap, IDisposable
             encoding = null;
         }
 
+        // For ranged (206) responses the expected size is the range length and the total comes from Content-Range.
+        // With Content-Encoding the Content-Length counts compressed bytes, so it is not trusted as the resource size.
         if (session.StatusCode == 206 && ParseContentRange(session.ResponseHeaders.Get("Content-Range")) is { } range)
         {
             start = range.Start;
@@ -151,6 +160,7 @@ public sealed class MediaLibrary : IResponseTap, IDisposable
     private static (long Start, long End, long? Total)? ParseContentRange(string? value)
     {
         // "bytes 0-1023/146515" or "bytes 0-1023/*"
+        // (the end is inclusive, and "*" means the total size is unknown)
         if (value is null || !value.StartsWith("bytes ", StringComparison.OrdinalIgnoreCase))
         {
             return null;
@@ -173,10 +183,11 @@ public sealed class MediaLibrary : IResponseTap, IDisposable
         return (s, e, total);
     }
 
+    // The Referer/Origin identifies the web page that embedded the player, which gives the video a readable title.
     private static string? PageOf(Session session) =>
         session.RequestHeaders.Get("Referer") ?? session.RequestHeaders.Get("Origin");
 
-    private sealed class ManifestSink(MediaLibrary library, MediaRole role, Session session) : IResponseSink
+    private sealed class ManifestSink(MediaLibrary library, MediaRole role, Session session) : IResponseSink, IDisposable
     {
         private readonly MemoryStream _data = new();
         private bool _tooBig;
@@ -200,14 +211,23 @@ public sealed class MediaLibrary : IResponseTap, IDisposable
 
         public void Complete(bool success)
         {
-            if (success && !_tooBig)
+            try
             {
-                library.OnManifest(role, session, _data.ToArray());
+                if (success && !_tooBig)
+                {
+                    library.OnManifest(role, session, _data.ToArray());
+                }
+            }
+            finally
+            {
+                Dispose();
             }
         }
+
+        public void Dispose() => _data.Dispose();
     }
 
-    private sealed class PieceSink : IResponseSink
+    private sealed class PieceSink : IResponseSink, IDisposable
     {
         private readonly MediaLibrary _library;
         private readonly CapturedPiece _piece;
@@ -232,10 +252,23 @@ public sealed class MediaLibrary : IResponseTap, IDisposable
 
         public void Complete(bool success)
         {
-            _file.Dispose();
+            Dispose();
+            // Complete only if the transfer finished AND the byte count matches what the headers promised;
+            // truncated downloads (the player aborted) are not usable and are discarded later.
             _piece.Complete = success && (_piece.ExpectedLength is null || _piece.Length == _piece.ExpectedLength);
+
+            // A compressed body (rare for media) is decompressed now, so lengths, byte ranges and the cache size
+            // all describe the real media bytes. Byte ranges of a compressed representation can't be used.
+            if (_piece.Complete && _piece.ContentEncoding is not null)
+            {
+                long before = _piece.Length;
+                _piece.Complete = _piece.Start == 0 && _piece.TryDecodeInPlace();
+                Interlocked.Add(ref _library._cacheBytes, _piece.Length - before);
+            }
             _library.OnPiece(_piece);
         }
+
+        public void Dispose() => _file.Dispose();
     }
 
     // ================================================================ grouping
@@ -257,6 +290,8 @@ public sealed class MediaLibrary : IResponseTap, IDisposable
         public int ThumbnailState { get; set; } // 0 none, 1 pending, 2 done/failed
     }
 
+    // Runs on a proxy worker thread when a playlist/manifest finishes downloading. Parse failures are swallowed
+    // because anything with a .m3u8/.mpd-like name or MIME type may not actually be a valid manifest.
     private void OnManifest(MediaRole role, Session session, byte[] raw)
     {
         var decoded = BodyFormatter.Decode(raw, session.ResponseHeaders);
@@ -306,6 +341,8 @@ public sealed class MediaLibrary : IResponseTap, IDisposable
                 MarkEncrypted(item, playlist.EncryptionMethod, playlist.KeyFormat);
             }
 
+            // A master playlist lists variants (video qualities) and renditions (alternate audio etc.). A variant
+            // whose AUDIO attribute names a group of separate audio renditions carries video only; otherwise it is muxed.
             var audioGroups = playlist.Renditions
                 .Where(r => r.Type.Equals("AUDIO", StringComparison.OrdinalIgnoreCase) && r.GroupId is not null)
                 .Select(r => r.GroupId!).ToHashSet();
@@ -319,6 +356,7 @@ public sealed class MediaLibrary : IResponseTap, IDisposable
 
                 var (width, height) = ParseResolution(variant.Resolution);
                 // Audio-only variants (some packagers list the audio rendition as a variant too) come first.
+                // (CODECS is checked before the AUDIO group, since an audio-only variant can reference a group too.)
                 var kind = IsAudioOnly(variant.Codecs) ? MediaTrackKind.Audio
                     : variant.AudioGroup is not null && audioGroups.Contains(variant.AudioGroup) ? MediaTrackKind.Video
                     : MediaTrackKind.Muxed;
@@ -355,6 +393,8 @@ public sealed class MediaLibrary : IResponseTap, IDisposable
             return item;
         }
 
+        // A media playlist: either it was announced by a master playlist seen earlier, or it was opened directly
+        // (then it becomes its own standalone item).
         if (!_hlsTracks.TryGetValue(url, out var entry))
         {
             var standalone = GetOrCreate(url, MediaFormat.Hls, page);
@@ -373,6 +413,7 @@ public sealed class MediaLibrary : IResponseTap, IDisposable
 
         if (playlist.Segments.Count > 0)
         {
+            // An EXT-X-MAP init section means fragmented MP4; otherwise guess from the segment extension (default: MPEG-TS).
             mediaTrack.Container = playlist.Map is not null ? "mp4" : ContainerFromUrl(playlist.Segments[0].Url);
             if (mediaTrack.Kind == MediaTrackKind.Muxed && mediaTrack.Container is "aac" or "mp3")
             {
@@ -398,12 +439,14 @@ public sealed class MediaLibrary : IResponseTap, IDisposable
         if (manifest.IsDynamic)
         {
             item.IsLive = true;
+            // (Dynamic MPDs use time-based segment addressing that isn't expanded here.)
             item.Unsupported = "Live DASH streams aren't supported yet.";
             return item;
         }
 
         foreach (var rep in manifest.Representations)
         {
+            // Representation ids are only unique within a manifest, so key tracks by manifest URL + id.
             var key = url + "#" + rep.Id;
             var existing = item.Tracks.FirstOrDefault(t => t.Key == key);
             string container = rep.MimeType.Contains("webm", StringComparison.OrdinalIgnoreCase) ? "webm" : "mp4";
@@ -467,6 +510,8 @@ public sealed class MediaLibrary : IResponseTap, IDisposable
                 return;
             }
 
+            // Offer the piece to every track, newest items first, until one claims it. Pieces that match
+            // nothing may still be a standalone media file (e.g. a progressive MP4) handled below.
             ItemState? owner = null;
             MediaTrack? ownerTrack = null;
             for (int i = _items.Count - 1; i >= 0 && owner is null; i--)
@@ -481,6 +526,7 @@ public sealed class MediaLibrary : IResponseTap, IDisposable
 
                     if (match == PieceMatch.Duplicate)
                     {
+                        // (A repeat fetch after a seek or rebuffer.)
                         Discard(piece); // already have this data
                         return;
                     }
@@ -524,6 +570,7 @@ public sealed class MediaLibrary : IResponseTap, IDisposable
 
             owner.PageUrl ??= piece.PageUrl;
             owner.LastUpdated = DateTimeOffset.Now;
+            // An fMP4 init section is the one place encryption is declared, so inspect it as soon as it arrives.
             if (ownerTrack?.InitSlice?.Piece == piece)
             {
                 CheckInitForEncryption(owner, ownerTrack.InitSlice);
@@ -535,6 +582,7 @@ public sealed class MediaLibrary : IResponseTap, IDisposable
         RaiseChanged(changed);
     }
 
+    // Deletes the piece's file and gives its bytes back to the cache budget (they were counted while writing).
     private void Discard(CapturedPiece piece)
     {
         piece.Delete();
@@ -566,6 +614,9 @@ public sealed class MediaLibrary : IResponseTap, IDisposable
         item.ProtectionNote = $"This stream is encrypted ({how}), so it can't be saved. wirelens doesn't decrypt protected video.";
     }
 
+    // ISO-BMFF files are sequences of "boxes" identified by 4-character codes. "encv"/"enca" are the sample entries
+    // that replace avc1/mp4a etc. when a track is encrypted, and "pssh" carries DRM system data. A plain byte search
+    // is enough for this heuristic; boxes are not parsed.
     /// <summary>Common Encryption marks protected fMP4 tracks with encv/enca sample entries and pssh boxes.</summary>
     private static void CheckInitForEncryption(ItemState item, PieceSlice init)
     {
@@ -595,6 +646,8 @@ public sealed class MediaLibrary : IResponseTap, IDisposable
     {
         static MediaTrack? Pick(IEnumerable<MediaTrack> tracks) => tracks
             .Where(t => t.HasData)
+            // Prefer the track with the most complete capture, bucketed into 5% steps (coverage*20 rounded), so a
+            // slightly less complete but higher-quality track still wins; then highest bandwidth, then most bytes.
             .OrderByDescending(t => Math.Round((t.Coverage ?? 0) * 20)) // within ~5%, prefer quality
             .ThenByDescending(t => t.Bandwidth)
             .ThenByDescending(t => t.CapturedBytes)
@@ -604,6 +657,8 @@ public sealed class MediaLibrary : IResponseTap, IDisposable
             ? item.Tracks.FirstOrDefault(t => t.Key == videoKey && t.Kind != MediaTrackKind.Audio)
             : Pick(item.Tracks.Where(t => t.Kind != MediaTrackKind.Audio));
 
+        // A separate audio track is only needed when the main track is video-only (DASH, or HLS with audio
+        // renditions); a muxed track already contains sound.
         MediaTrack? audio = null;
         if (primary is null || primary.Kind == MediaTrackKind.Video)
         {
@@ -640,6 +695,7 @@ public sealed class MediaLibrary : IResponseTap, IDisposable
             summary.Add(BodyFormatter.FormatSize(bytes));
         }
 
+        // Coverage >= 0.999 counts as complete to absorb floating-point rounding.
         string status = item.IsProtected ? "Protected"
             : item.Unsupported is not null ? "Not supported"
             : main is null ? "Waiting for video data"
@@ -757,6 +813,8 @@ public sealed class MediaLibrary : IResponseTap, IDisposable
             return;
         }
 
+        // Only the first few segments are needed for a preview frame; Plan() is taken under the lock, but the
+        // slow ffmpeg work runs on a background task.
         item.ThumbnailState = 1;
         var plan = primary.Plan(maxSegments: 3);
         int id = item.Id;
@@ -776,6 +834,9 @@ public sealed class MediaLibrary : IResponseTap, IDisposable
             {
                 WritePlan(plan, source);
                 var (code, _) = await Ffmpeg.RunAsync(ffmpeg,
+                    // -y: overwrite; "thumbnail=30" picks the most representative frame out of each batch of 30 (avoids
+                    // black first frames); scale=320:-2 sets width 320 and a height that keeps aspect ratio and stays even
+                    // (many codecs need even dimensions); -frames:v 1 writes one image.
                     ["-y", "-i", source, "-vf", "thumbnail=30,scale=320:-2", "-frames:v", "1", output],
                     CancellationToken.None).ConfigureAwait(false);
                 if (code == 0 && File.Exists(output))
@@ -860,6 +921,7 @@ public sealed class MediaLibrary : IResponseTap, IDisposable
                        " " + item.FirstSeen.ToString("yyyy-MM-dd HH.mm.ss", CultureInfo.InvariantCulture);
         }
 
+        // Assembling files is blocking disk I/O, so it runs on the thread pool instead of the caller's (UI) thread.
         return await Task.Run(() => BuildAsync(videoPlan, audioPlan, audioMissing, request, baseName, progress, ct), ct).ConfigureAwait(false);
     }
 
@@ -920,9 +982,12 @@ public sealed class MediaLibrary : IResponseTap, IDisposable
             {
                 progress?.Report("Combining into one file with ffmpeg…");
                 string ext = OutputExtension(video, audio);
+                // Try the preferred container first, then fall back to Matroska, which accepts almost any codec combination.
                 foreach (var candidate in ext == ".mkv" ? [".mkv"] : new[] { ext, ".mkv" })
                 {
                     var output = UniquePath(request.OutputFolder, baseName, candidate);
+                    // Combine without re-encoding: -c copy remuxes the streams into a new container. Video comes from
+                    // input 0 and audio from input 1; "0:v?"/"0:a?" use "?" so a missing stream type isn't an error.
                     var args = new List<string> { "-y" };
                     if (videoFile is not null)
                     {
@@ -946,6 +1011,7 @@ public sealed class MediaLibrary : IResponseTap, IDisposable
                     args.AddRange(["-c", "copy"]);
                     if (candidate is ".mp4" or ".m4a")
                     {
+                        // +faststart moves the MP4 index (moov) to the start so playback can begin before the whole file loads.
                         args.AddRange(["-movflags", "+faststart"]);
                     }
 
@@ -970,6 +1036,7 @@ public sealed class MediaLibrary : IResponseTap, IDisposable
             }
 
             // No ffmpeg (or it failed): save the rebuilt tracks directly.
+            // (Concatenated MPEG-TS segments are a valid .ts file; an init segment plus fMP4 fragments is a valid fragmented .mp4.)
             var files = new List<string>();
             if (videoFile is not null)
             {
@@ -1025,6 +1092,7 @@ public sealed class MediaLibrary : IResponseTap, IDisposable
 
     private static string OutputExtension(TrackPlan? video, TrackPlan? audio)
     {
+        // WebM only allows VP8/VP9/AV1 + Vorbis/Opus, so mixing it with other containers needs Matroska instead.
         var containers = new[] { video?.Container, audio?.Container }.Where(c => c is not null).ToList();
         if (video is null)
         {
@@ -1111,6 +1179,7 @@ public sealed class MediaLibrary : IResponseTap, IDisposable
             _items.Clear();
             _itemsByKey.Clear();
             _hlsTracks.Clear();
+            // In-flight downloads still hold open files that Delete() may fail on; FileShare.Delete makes that safe on Windows.
             Interlocked.Exchange(ref _cacheBytes, 0);
             _cacheFullWarned = false;
             foreach (var sub in new[] { "thumbs", "previews", "work" })

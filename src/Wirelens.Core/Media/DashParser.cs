@@ -8,6 +8,7 @@ internal sealed class DashRepresentation
 {
     public required string Id { get; init; }
     public required MediaTrackKind Kind { get; init; }
+    // Bandwidth is in bits per second (same unit as HLS BANDWIDTH).
     public long Bandwidth { get; init; }
     public int Width { get; init; }
     public int Height { get; init; }
@@ -24,6 +25,8 @@ internal sealed class DashRepresentation
 internal sealed class DashManifest
 {
     public bool IsDynamic { get; set; }
+    // True if any ContentProtection element exists (DRM such as Widevine/PlayReady, or CENC), meaning
+    // segments are encrypted and cannot be played from a plain copy.
     public bool IsProtected { get; set; }
     public TimeSpan? Duration { get; set; }
     public int PeriodCount { get; set; }
@@ -37,10 +40,13 @@ internal sealed class DashManifest
 /// </summary>
 internal static partial class DashParser
 {
+    // Safety cap so a huge or malicious timeline (e.g. r="1000000000") can't exhaust memory.
     private const int MaxSegmentsPerTrack = 200_000;
 
     public static DashManifest Parse(string text, string mpdUrl)
     {
+        // MPD files are namespaced XML (urn:mpeg:dash:schema:mpd:2011); element lookups here compare LocalName
+        // only, so the namespace and its version don't matter.
         var doc = XDocument.Parse(text);
         var mpd = doc.Root ?? throw new FormatException("Empty MPD.");
         if (mpd.Name.LocalName != "MPD")
@@ -50,12 +56,15 @@ internal static partial class DashParser
 
         var manifest = new DashManifest
         {
+            // type="dynamic" is a live manifest (segments keep appearing); "static" is on-demand.
             IsDynamic = string.Equals((string?)mpd.Attribute("type"), "dynamic", StringComparison.OrdinalIgnoreCase),
+            // Durations are ISO 8601, e.g. "PT1H2M3.5S".
             Duration = ParseDuration((string?)mpd.Attribute("mediaPresentationDuration")),
         };
 
         var periods = Children(mpd, "Period").ToList();
         manifest.PeriodCount = periods.Count;
+        // A Period is a time slice of the presentation (ads, chapters); only the first is expanded.
         var period = periods.FirstOrDefault();
         if (period is null)
         {
@@ -63,12 +72,15 @@ internal static partial class DashParser
         }
 
         var periodDuration = ParseDuration((string?)period.Attribute("duration")) ?? manifest.Duration;
+        // BaseURL cascades: the MPD URL is the root, and BaseURL elements at MPD, Period, AdaptationSet and
+        // Representation level each resolve relative to the level above, so segment URLs are built outward in.
         string mpdBase = ResolveBase(mpdUrl, mpd);
         string periodBase = ResolveBase(mpdBase, period);
 
         foreach (var set in Children(period, "AdaptationSet"))
         {
             string setBase = ResolveBase(periodBase, set);
+            // An AdaptationSet groups interchangeable Representations (e.g. all video qualities, or one audio language).
             if (Children(set, "ContentProtection").Any())
             {
                 manifest.IsProtected = true;
@@ -98,6 +110,8 @@ internal static partial class DashParser
                 string id = Attr(rep, "id") ?? $"rep{manifest.Representations.Count}";
                 long bandwidth = ParseLong(Attr(rep, "bandwidth"));
 
+                // Attributes may be declared on the AdaptationSet and overridden per Representation; there are
+                // three ways to describe segments: SegmentTemplate, SegmentList, or neither (single file via BaseURL/SegmentBase).
                 var template = Merge(Child(set, "SegmentTemplate"), Child(rep, "SegmentTemplate"));
                 var list = Child(rep, "SegmentList") ?? Child(set, "SegmentList");
 
@@ -113,6 +127,8 @@ internal static partial class DashParser
                 {
                     (init, segments) = ExpandList(list, repBase);
                 }
+                // No segment description: the representation is one whole file (read in byte ranges), but only if
+                // a BaseURL actually pointed somewhere other than the manifest itself.
                 else if (repBase != mpdUrl)
                 {
                     singleFile = repBase;
@@ -173,12 +189,15 @@ internal static partial class DashParser
         return merged;
     }
 
+    // Turns a SegmentTemplate into a concrete segment list. Two flavours: a SegmentTimeline (explicit durations)
+    // or a fixed "duration" with segments numbered from startNumber until the period ends.
     private static (SegmentRef? Init, List<SegmentRef>? Segments) ExpandTemplate(
         XElement template, string baseUrl, string repId, long bandwidth, TimeSpan? periodDuration)
     {
         string? media = Attr(template, "media");
         string? initialization = Attr(template, "initialization");
         long startNumber = Attr(template, "startNumber") is { } sn ? ParseLong(sn) : 1;
+        // Timescale = ticks per second for all time values (t, d, duration); defaults to 1 per the spec.
         long timescale = Math.Max(1, Attr(template, "timescale") is { } ts ? ParseLong(ts) : 1);
 
         SegmentRef? init = initialization is null
@@ -196,6 +215,8 @@ internal static partial class DashParser
         if (timeline is not null)
         {
             var entries = Children(timeline, "S").ToList();
+            // SegmentTimeline: each S element is "d" ticks long, optionally starts at "t" (otherwise it follows the
+            // previous segment), and repeats "r" extra times (so r=2 means 3 segments in total).
             long time = 0, number = startNumber;
             for (int i = 0; i < entries.Count && segments.Count < MaxSegmentsPerTrack; i++)
             {
@@ -211,10 +232,11 @@ internal static partial class DashParser
                     break;
                 }
 
-                long repeat = Attr(s, "r") is { } r ? long.Parse(r, CultureInfo.InvariantCulture) : 0;
+                long repeat = ParseLong(Attr(s, "r")); // missing or malformed => 0 (no repeats)
                 if (repeat < 0)
                 {
                     // Repeat until the next entry's start time or the end of the period.
+                    // (r="-1" means "repeat until the next S starts", so work out how many segments fit.)
                     long? until = i + 1 < entries.Count && Attr(entries[i + 1], "t") is { } nt ? ParseLong(nt) : periodEnd;
                     repeat = until is { } u ? Math.Max(0, (long)Math.Ceiling((u - time) / (double)d) - 1) : 0;
                 }
@@ -245,6 +267,8 @@ internal static partial class DashParser
         return (init, segments.Count > 0 ? segments : null);
     }
 
+    // Matches DASH template identifiers like $Number$, $Time$, $RepresentationID$, and $Number%05d$ (printf-style
+    // zero-padded width). "$$" (empty identifier) is the escape for a literal dollar sign.
     [GeneratedRegex(@"\$(\w*)(?:%0(\d+)[diuxX])?\$")]
     private static partial Regex TemplateIdentifier();
 
@@ -252,15 +276,18 @@ internal static partial class DashParser
         TemplateIdentifier().Replace(template, m =>
         {
             int width = m.Groups[2].Success ? int.Parse(m.Groups[2].Value, CultureInfo.InvariantCulture) : 0;
+            // Only the zero-padding width of the printf format is honoured (the d/i/u/x/X conversion is not).
             string Pad(long v) => v.ToString(CultureInfo.InvariantCulture).PadLeft(width, '0');
             return m.Groups[1].Value switch
             {
                 "" => "$",
+                // (empty identifier = the "$$" escape)
                 "RepresentationID" => repId,
                 "Number" => Pad(number),
                 "Bandwidth" => Pad(bandwidth),
                 "Time" => Pad(time),
                 _ => m.Value,
+                // (unknown identifiers are left untouched)
             };
         });
 
@@ -293,6 +320,7 @@ internal static partial class DashParser
             return (null, null);
         }
 
+        // DASH/HTTP style inclusive "first-last" byte range; converted to (offset, length), hence the +1.
         var parts = range.Split('-');
         if (parts.Length != 2)
         {
@@ -300,12 +328,19 @@ internal static partial class DashParser
         }
 
         long start = ParseLong(parts[0]);
+        if (parts[1].Length == 0)
+        {
+            // Open-ended "first-" range: the length isn't known.
+            return (start, null);
+        }
+
         long end = ParseLong(parts[1]);
-        return (start, end - start + 1);
+        return end >= start ? (start, end - start + 1) : (null, null);
     }
 
     // ---------------------------------------------------------------- helpers
 
+    // BaseURL is resolved against the enclosing level's URL (it may be relative or absolute).
     private static string ResolveBase(string current, XElement element) =>
         Child(element, "BaseURL") is { } b && !string.IsNullOrWhiteSpace(b.Value)
             ? MediaUrl.Resolve(current, b.Value)
@@ -321,6 +356,7 @@ internal static partial class DashParser
     private static long ParseLong(string? s) =>
         long.TryParse(s, NumberStyles.Integer, CultureInfo.InvariantCulture, out var v) ? v : 0;
 
+    // ISO 8601 duration: P[nY][nM][nD][T[nH][nM][nS]]. Note "M" means months before the "T" and minutes after it.
     [GeneratedRegex(@"^P(?:(?<y>[\d.]+)Y)?(?:(?<mo>[\d.]+)M)?(?:(?<d>[\d.]+)D)?(?:T(?:(?<h>[\d.]+)H)?(?:(?<mi>[\d.]+)M)?(?:(?<s>[\d.]+)S)?)?$")]
     private static partial Regex IsoDuration();
 
@@ -338,6 +374,7 @@ internal static partial class DashParser
         }
 
         double Part(string g) => m.Groups[g].Success ? double.Parse(m.Groups[g].Value, CultureInfo.InvariantCulture) : 0;
+        // Calendar units are approximated (365-day year, 30-day month); real manifests only use H/M/S.
         double seconds = Part("y") * 365 * 86400 + Part("mo") * 30 * 86400 + Part("d") * 86400 +
                          Part("h") * 3600 + Part("mi") * 60 + Part("s");
         return TimeSpan.FromSeconds(seconds);

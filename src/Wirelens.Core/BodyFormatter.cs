@@ -9,10 +9,13 @@ namespace Wirelens.Core;
 /// <summary>Helpers for turning captured bodies into something readable.</summary>
 public static class BodyFormatter
 {
+    // Guards against "decompression bombs": a tiny compressed body that expands to gigabytes.
     private const int MaxDecodedBytes = 64 * 1024 * 1024;
 
     static BodyFormatter()
     {
+        // .NET Core only ships UTF-8/16/32, ASCII and Latin-1; this registers legacy code pages
+        // (windows-1252, shift_jis, gb2312...) so Encoding.GetEncoding works for charsets seen on the web.
         Encoding.RegisterProvider(CodePagesEncodingProvider.Instance);
     }
 
@@ -28,6 +31,8 @@ public static class BodyFormatter
         }
 
         var encodings = encodingHeader.Split(',', StringSplitOptions.RemoveEmptyEntries | StringSplitOptions.TrimEntries);
+        // Content-Encoding is hop-agnostic compression of the payload (unlike Transfer-Encoding chunking,
+        // which the proxy already stripped when relaying). Values are matched case-insensitively.
         byte[] data = body;
         try
         {
@@ -54,6 +59,7 @@ public static class BodyFormatter
     private static byte[] InflateDeflate(byte[] data)
     {
         // "deflate" is supposed to be zlib-wrapped, but some servers send raw deflate.
+        // (zlib = 2-byte header + Adler-32 checksum, RFC 1950; raw = bare DEFLATE stream, RFC 1951; fall back if the header is invalid.)
         try
         {
             return Inflate(new ZLibStream(new MemoryStream(data), CompressionMode.Decompress));
@@ -71,6 +77,7 @@ public static class BodyFormatter
             var output = new MemoryStream();
             var buffer = new byte[81920];
             int n;
+            // Decompress in chunks so the size limit can be enforced before memory is exhausted.
             while ((n = decompressor.Read(buffer)) > 0)
             {
                 output.Write(buffer, 0, n);
@@ -120,6 +127,7 @@ public static class BodyFormatter
         }
 
         // Unknown type: sniff the first few KB for binary bytes.
+        // Control characters other than tab, LF, VT, FF, CR (0x09-0x0D) and ESC (0x1B, ANSI colours) practically never appear in text.
         var sample = data[..Math.Min(data.Length, 4096)];
         foreach (var b in sample)
         {
@@ -134,6 +142,7 @@ public static class BodyFormatter
     /// <summary>Decodes text using the charset from Content-Type (UTF-8 by default) and pretty-prints JSON.</summary>
     public static string ToText(byte[] data, string? contentType, int maxChars = 2_000_000, bool prettyJson = true)
     {
+        // The charset parameter of Content-Type decides how bytes become characters; UTF-8 is assumed otherwise.
         var encoding = GetEncoding(contentType);
         var media = MediaType(contentType);
 
@@ -147,6 +156,7 @@ public static class BodyFormatter
         }
 
         var text = encoding.GetString(data);
+        // Strip a UTF-8 byte order mark (U+FEFF); GetString keeps it as a visible zero-width character.
         if (text.Length > 0 && text[0] == '﻿')
         {
             text = text[1..];
@@ -159,6 +169,7 @@ public static class BodyFormatter
     {
         try
         {
+            // JsonDocument only reads UTF-8, so transcode when the declared charset is something else.
             var utf8 = encoding is UTF8Encoding ? data : Encoding.UTF8.GetBytes(encoding.GetString(data));
             using var doc = JsonDocument.Parse(utf8, new JsonDocumentOptions { AllowTrailingCommas = true, CommentHandling = JsonCommentHandling.Skip });
             using var ms = new MemoryStream();
@@ -201,6 +212,7 @@ public static class BodyFormatter
 
     public static string HexDump(ReadOnlySpan<byte> data, int maxBytes = 64 * 1024)
     {
+        // Classic hex-editor layout: 8-digit offset, 16 hex bytes (extra gap after the 8th), then printable ASCII.
         int length = Math.Min(data.Length, maxBytes);
         var sb = new StringBuilder(length * 4 + 64);
         for (int offset = 0; offset < length; offset += 16)
@@ -232,12 +244,13 @@ public static class BodyFormatter
         }
         if (data.Length > length)
         {
-            sb.Append($"\n… [{data.Length - length:N0} more bytes not shown]");
+            sb.Append(CultureInfo.InvariantCulture, $"\n… [{data.Length - length:N0} more bytes not shown]");
         }
 
         return sb.ToString();
     }
 
+    // Binary (1024-based) units despite the KB/MB labels, matching what Windows Explorer shows.
     public static string FormatSize(long bytes) => bytes switch
     {
         < 1024 => $"{bytes} B",

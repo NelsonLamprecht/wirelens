@@ -8,6 +8,8 @@ namespace Wirelens.App;
 /// <summary>Shows one side of an exchange (request or response): headers, decoded body, and raw text.</summary>
 public sealed partial class MessageView : UserControl
 {
+    // Incremented on every Show call. Because Show awaits background work, a result may arrive after the user
+    // already selected another session; comparing against this counter discards such stale results.
     private int _version;
     private bool _hasMessage;
 
@@ -23,6 +25,7 @@ public sealed partial class MessageView : UserControl
         set => TitleText.Text = value;
     }
 
+    // async void: called from UI event handlers and not awaited by callers; exceptions are caught inside.
     public async void Show(MessageContent content)
     {
         int version = ++_version;
@@ -47,10 +50,15 @@ public sealed partial class MessageView : UserControl
                 BodyText.Text = "";
                 RawText.Text = "";
                 BodyImage.Source = null;
+                // Hide an image left over from the previously selected session.
+                ImagePanel.Visibility = Visibility.Collapsed;
+                BodyText.Visibility = Visibility.Visible;
                 return;
             }
 
             // Decompressing and formatting can take a moment for big bodies; keep the UI responsive.
+            // Render is pure (touches no XAML objects), so it can run on a thread-pool thread; the code after the await
+            // resumes on the UI thread (the captured SynchronizationContext), where controls may be updated.
             var rendered = await Task.Run(() => Render(content));
             if (version != _version)
             {
@@ -92,6 +100,7 @@ public sealed partial class MessageView : UserControl
     {
         try
         {
+            // BitmapImage must be created and filled on the UI thread; SetSourceAsync throws if Windows can't decode the data.
             var bitmap = new BitmapImage();
             using var stream = new MemoryStream(bytes);
             await bitmap.SetSourceAsync(stream.AsRandomAccessStream());
@@ -162,11 +171,14 @@ public sealed partial class MessageView : UserControl
 
     private void UpdateTabs()
     {
+        // SelectionChanged can fire from InitializeComponent while the page is still being built, before all
+        // named elements are assigned, so guard against nulls (the compiler thinks they're never null).
         if (HeadersList is null || BodyPanel is null || RawText is null || EmptyText is null)
         {
             return; // still loading
         }
 
+        // Nothing is selected until the user clicks a tab, so default to Headers.
         var selected = Tabs.SelectedItem ?? HeadersTab;
         HeadersList.Visibility = Vis(_hasMessage && selected == HeadersTab);
         BodyPanel.Visibility = Vis(_hasMessage && selected == BodyTab);

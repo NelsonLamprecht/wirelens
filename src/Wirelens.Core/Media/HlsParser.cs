@@ -2,11 +2,17 @@ using System.Globalization;
 
 namespace Wirelens.Core.Media;
 
+// Offset/Length describe an HTTP byte range (null = the whole resource), used by EXT-X-BYTERANGE where
+// many segments live inside one big file.
 /// <summary>A reference to (part of) a resource: a media segment or initialization section.</summary>
 internal sealed record SegmentRef(string Url, long? Offset, long? Length, double Duration = 0);
 
+// A variant is one quality level (EXT-X-STREAM-INF) of a master playlist; BANDWIDTH is in bits per second.
+// AudioGroup names the EXT-X-MEDIA audio group (rendition set) that this variant is played together with.
 internal sealed record HlsVariant(string Url, long Bandwidth, string? Resolution, string? Codecs, string? AudioGroup);
 
+// A rendition (EXT-X-MEDIA) is an alternate track such as a separate audio language, subtitles, or a
+// camera angle; such audio is not muxed into the variant's own segments.
 internal sealed record HlsRendition(string Url, string Type, string? GroupId, string? Name, string? Language);
 
 internal sealed class HlsPlaylist
@@ -15,8 +21,13 @@ internal sealed class HlsPlaylist
     public List<HlsVariant> Variants { get; } = new();
     public List<HlsRendition> Renditions { get; } = new();
     public List<SegmentRef> Segments { get; } = new();
+    // EXT-X-MAP: the initialization section (e.g. the fMP4 "moov" header) that must precede the media segments.
     public SegmentRef? Map { get; set; }
+    // Sequence number of the first segment; in live playlists it grows as old segments drop off the window,
+    // which lets repeated playlist fetches be aligned to each other.
     public long MediaSequence { get; set; }
+    // True for VOD / finished playlists (EXT-X-ENDLIST or PLAYLIST-TYPE:VOD); false means a live stream
+    // whose playlist keeps growing.
     public bool Ended { get; set; }
     /// <summary>EXT-X-KEY method other than NONE, if any segment is encrypted.</summary>
     public string? EncryptionMethod { get; set; }
@@ -28,6 +39,7 @@ internal static class HlsParser
 {
     public static HlsPlaylist Parse(string text, string playlistUrl)
     {
+        // Playlists may use CRLF or LF; the spec requires the first line to be exactly #EXTM3U (a BOM/blank lines are tolerated here).
         var lines = text.Replace("\r", "").Split('\n');
         int first = Array.FindIndex(lines, l => l.Trim().Length > 0);
         if (first < 0 || !lines[first].Trim().StartsWith("#EXTM3U", StringComparison.Ordinal))
@@ -36,9 +48,12 @@ internal static class HlsParser
         }
 
         var playlist = new HlsPlaylist();
+        // Tags describe the URI line that FOLLOWS them, so their data is held here until that line is reached.
         Dictionary<string, string>? pendingVariant = null;
         double pendingDuration = 0;
         (long Length, long? Offset)? pendingRange = null;
+        // For EXT-X-BYTERANGE, an omitted "@offset" means "start right after the previous range of the same
+        // resource", so remember where the last range for each URL ended.
         var lastRangeEnd = new Dictionary<string, long>();
 
         foreach (var raw in lines)
@@ -68,10 +83,12 @@ internal static class HlsParser
 
                         break;
                     case "#EXTINF":
+                        // "#EXTINF:<seconds>,<title>": only the duration before the comma matters.
                         var durationText = value.Split(',')[0];
                         double.TryParse(durationText, NumberStyles.Float, CultureInfo.InvariantCulture, out pendingDuration);
                         break;
                     case "#EXT-X-BYTERANGE":
+                        // Applies to the next segment only: "<length>[@<offset>]".
                         pendingRange = ParseByteRange(value);
                         break;
                     case "#EXT-X-MAP":
@@ -83,6 +100,9 @@ internal static class HlsParser
                                 range is null ? null : range.Value.Item2 ?? 0, range?.Item1);
                         }
                         break;
+                    // EXT-X-KEY applies to the segments after it; SESSION-KEY (in a master playlist) announces keys
+                    // up front. METHOD other than NONE (AES-128, SAMPLE-AES, ...) means the media is encrypted;
+                    // KEYFORMAT identifies the DRM system (the default is a plain key file, others are e.g. FairPlay).
                     case "#EXT-X-KEY":
                     case "#EXT-X-SESSION-KEY":
                         var key = ParseAttributes(value);
@@ -112,6 +132,7 @@ internal static class HlsParser
             }
 
             // A URI line.
+            // (Not a tag: it is either a variant playlist, after STREAM-INF, or a media segment.)
             var url = MediaUrl.Resolve(playlistUrl, line);
             if (pendingVariant is not null)
             {
@@ -123,6 +144,7 @@ internal static class HlsParser
                 continue;
             }
 
+            // With a byte range, many segments can share one URL, differing only in offset/length.
             if (pendingRange is { } r)
             {
                 long offset = r.Offset ?? lastRangeEnd.GetValueOrDefault(url);
@@ -155,6 +177,7 @@ internal static class HlsParser
     }
 
     /// <summary>Parses KEY=VALUE,KEY="quoted, value" attribute lists.</summary>
+    // Quoted values may contain commas, so a plain Split(',') would break them.
     internal static Dictionary<string, string> ParseAttributes(string text)
     {
         var result = new Dictionary<string, string>(StringComparer.OrdinalIgnoreCase);

@@ -13,6 +13,7 @@ public sealed class AppSettings
 
     public bool CaptureMedia { get; set; } = true;
 
+    // Not part of the JSON file; set by Load so Save() knows where to write back.
     [JsonIgnore]
     public string FilePath { get; private set; } = "";
 
@@ -56,6 +57,7 @@ public sealed class AppSettings
     }
 }
 
+// Source-generated serializer: no runtime reflection, which keeps JSON working in trimmed/AOT-published apps.
 [JsonSourceGenerationOptions(WriteIndented = true)]
 [JsonSerializable(typeof(AppSettings))]
 internal sealed partial class SettingsJsonContext : JsonSerializerContext;

@@ -34,6 +34,7 @@ public sealed class ProxyServer : IDisposable
 {
     private readonly ProxyOptions _options;
     private readonly CancellationTokenSource _shutdown = new();
+    // Tracks live client connections so CloseAllConnections/Dispose can abort them from another thread.
     private readonly ConcurrentDictionary<long, ClientConnection> _connections = new();
     private TcpListener? _listener;
     private long _nextConnectionId;
@@ -41,6 +42,7 @@ public sealed class ProxyServer : IDisposable
     public ProxyServer(ProxyOptions? options = null) => _options = options ?? new ProxyOptions();
 
     public int Port { get; private set; }
+    // The listener is bound to loopback only, so the proxy is not reachable from other machines.
     public string Address => $"127.0.0.1:{Port}";
     public bool IsRunning => _listener is not null;
 
@@ -52,6 +54,8 @@ public sealed class ProxyServer : IDisposable
     /// <summary>Optional consumer of response bodies (used to save media to disk).</summary>
     public IResponseTap? ResponseTap { get; set; }
 
+    // The events below are raised from proxy worker threads, never from the UI thread; UI subscribers must
+    // marshal to their own dispatcher. Each handler is invoked in isolation (see SafeInvoke).
     /// <summary>Raised (on a worker thread) when a request is first seen.</summary>
     public event Action<Session>? SessionCreated;
 
@@ -68,12 +72,14 @@ public sealed class ProxyServer : IDisposable
             return;
         }
 
+        // Probe consecutive ports: another app (or a previous run that is still shutting down) may own the preferred one.
         SocketException? lastError = null;
         for (int port = _options.Port; port < _options.Port + 20; port++)
         {
             var listener = new TcpListener(IPAddress.Loopback, port);
             try
             {
+                // Backlog = pending-connection queue length; large so bursts from a browser aren't refused.
                 listener.Start(512);
                 _listener = listener;
                 Port = port;
@@ -89,6 +95,7 @@ public sealed class ProxyServer : IDisposable
             throw new InvalidOperationException($"No free port between {_options.Port} and {_options.Port + 19}.", lastError);
         }
 
+        // Fire-and-forget on purpose: the loop runs for the life of the listener and handles its own exceptions.
         _ = AcceptLoopAsync(_listener);
     }
 
@@ -125,21 +132,25 @@ public sealed class ProxyServer : IDisposable
             {
                 break;
             }
+            // Dispose() stops the listener, which makes a pending accept throw ObjectDisposedException.
             catch (ObjectDisposedException)
             {
                 break;
             }
+            // A single failed accept (e.g. the client reset before we accepted) shouldn't stop the server.
             catch (SocketException)
             {
                 continue;
             }
 
+            // Each connection runs on its own thread-pool task so one slow client can't block the accept loop.
             _ = Task.Run(() => HandleClientAsync(socket));
         }
     }
 
     private sealed class ClientConnection(Socket socket, CancellationToken shutdown) : IDisposable
     {
+        // Linked to the server-wide shutdown token, so cancelling either aborts this connection's I/O.
         private readonly CancellationTokenSource _cts = CancellationTokenSource.CreateLinkedTokenSource(shutdown);
         public Socket Socket { get; } = socket;
         public CancellationToken Token => _cts.Token;
@@ -151,6 +162,7 @@ public sealed class ProxyServer : IDisposable
                 _cts.Cancel();
             }
             catch (ObjectDisposedException) { }
+            // Disposing the socket also unblocks any read/write currently awaiting on it.
             Socket.Dispose();
         }
 
@@ -171,6 +183,7 @@ public sealed class ProxyServer : IDisposable
         public bool IsDecryptedTls { get; init; }
         public string TunnelHost { get; init; } = "";
         public int TunnelPort { get; init; }
+        // The single keep-alive connection to the origin server, reused while consecutive requests target the same host.
         public Upstream? Upstream { get; set; }
     }
 
@@ -181,6 +194,8 @@ public sealed class ProxyServer : IDisposable
         public bool Tls { get; } = tls;
         public Stream Stream { get; } = stream;
         public HttpStreamReader Reader { get; } = new(stream);
+        // True once a second request has been sent over this connection; a failure on a reused connection
+        // is probably the server closing an idle keep-alive connection, so the request can be retried.
         public bool Reused { get; set; }
         public void Dispose() => Stream.Dispose();
     }
@@ -193,6 +208,8 @@ public sealed class ProxyServer : IDisposable
         ExchangeContext? context = null;
         try
         {
+            // Disable Nagle's algorithm: a proxy forwards small writes (headers, TLS records) and
+            // shouldn't hold them back waiting to coalesce packets, which adds latency.
             socket.NoDelay = true;
             var stream = new NetworkStream(socket, ownsSocket: false);
             context = new ExchangeContext
@@ -230,10 +247,14 @@ public sealed class ProxyServer : IDisposable
             return null;
         }
 
+        // IPv4 clients can show up as IPv4-mapped IPv6 addresses (::ffff:a.b.c.d) when a dual-mode socket is
+        // used; those connections live in the IPv4 TCP table, so only genuine IPv6 uses the v6 lookup.
         bool ipv6 = remote.AddressFamily == AddressFamily.InterNetworkV6 && !remote.Address.IsIPv4MappedToIPv6;
         return WindowsProcessLookup.Describe(remote.Port, Port, ipv6);
     }
 
+    // Exceptions that mean "the peer went away or misbehaved" (expected during normal proxying), as
+    // opposed to bugs, which are reported through InternalError.
     private static bool IsConnectionError(Exception ex) =>
         ex is IOException or SocketException or ObjectDisposedException or OperationCanceledException
             or AuthenticationException or HttpProtocolException;
@@ -247,6 +268,7 @@ public sealed class ProxyServer : IDisposable
             {
                 head = await Http1.ReadRequestHeadAsync(ctx.ClientReader, ctx.Token).ConfigureAwait(false);
             }
+            // Malformed request framing: answer 400 and close, since the stream can no longer be parsed reliably.
             catch (HttpProtocolException ex)
             {
                 await TrySendSimpleResponseAsync(ctx.ClientStream, 400, "Bad Request", ex.Message, ctx.Token).ConfigureAwait(false);
@@ -257,6 +279,8 @@ public sealed class ProxyServer : IDisposable
                 return;
             }
 
+            // CONNECT asks the proxy to open a raw TCP tunnel (used for HTTPS). It is only valid on the outer
+            // connection; inside a decrypted tunnel, requests are ordinary HTTP. Nothing more is parsed after it.
             if (!ctx.IsDecryptedTls && string.Equals(head.Method, "CONNECT", StringComparison.OrdinalIgnoreCase))
             {
                 await HandleConnectAsync(ctx, head).ConfigureAwait(false);
@@ -278,6 +302,9 @@ public sealed class ProxyServer : IDisposable
         string scheme, host, pathAndQuery;
         int port;
 
+        // A request target comes in two forms: absolute-form ("GET http://host/path", what clients send to a
+        // proxy) and origin-form ("GET /path", what they send to a server; inside a decrypted tunnel the
+        // host is known from the CONNECT instead).
         if (ctx.IsDecryptedTls)
         {
             scheme = "https";
@@ -297,6 +324,7 @@ public sealed class ProxyServer : IDisposable
                     $"Unsupported scheme \"{scheme}\".", ctx.Token).ConfigureAwait(false);
                 return false;
             }
+            // A request addressed to the proxy's own port is the user browsing to wirelens itself, not traffic to forward.
             if (IsSelf(host, port))
             {
                 await ServeLocalPageAsync(ctx, pathAndQuery).ConfigureAwait(false);
@@ -320,8 +348,12 @@ public sealed class ProxyServer : IDisposable
         string authority = FormatAuthority(host, port, tls ? 443 : 80);
         var headers = head.Headers;
 
+        // Hop-by-hop headers are meaningful only for the client-to-proxy leg and must not be forwarded.
+        // Proxy-Connection is a non-standard precursor of Connection; Proxy-Authorization is for this proxy.
         headers.Remove("Proxy-Connection");
         headers.Remove("Proxy-Authorization");
+        // "Expect: 100-continue": the client pauses before sending a body until it gets an interim "100 Continue".
+        // The proxy answers that itself (below) rather than relaying it, so the body can be read immediately.
         bool expectContinue = headers.HasToken("Expect", "100-continue");
         if (expectContinue)
         {
@@ -333,6 +365,7 @@ public sealed class ProxyServer : IDisposable
             StripUnsupportedEncodings(headers);
         }
 
+        // HTTP/1.1 requires Host; add it if an HTTP/1.0 client omitted it (absolute-form tells us the authority).
         if (!headers.Contains("Host"))
         {
             headers.Add("Host", authority);
@@ -346,6 +379,7 @@ public sealed class ProxyServer : IDisposable
             PathAndQuery = pathAndQuery,
             Url = $"{scheme}://{authority}{pathAndQuery}",
             RequestVersion = head.Version,
+            // Cloned so later changes to the forwarded headers don't alter what the inspector shows.
             RequestHeaders = headers.Clone(),
             ClientProcess = ctx.ClientProcess,
         };
@@ -359,6 +393,7 @@ public sealed class ProxyServer : IDisposable
         if (expectContinue && requestKind != BodyKind.None)
         {
             // We removed Expect before forwarding, so tell the client to go ahead ourselves.
+            // (Only when there is a body; a request without one never waits for 100.)
             await ctx.ClientStream.WriteAsync("HTTP/1.1 100 Continue\r\n\r\n"u8.ToArray(), ctx.Token).ConfigureAwait(false);
         }
 
@@ -380,6 +415,7 @@ public sealed class ProxyServer : IDisposable
 
         try
         {
+            // Buffered so the head and small bodies leave in one write; RelayBodyAsync flushes when the client stalls.
             var output = new BufferedStream(upstream.Stream, 64 * 1024);
             await output.WriteAsync(requestHeadBytes, ctx.Token).ConfigureAwait(false);
             await Http1.RelayBodyAsync(ctx.ClientReader, output, requestKind, requestLength, requestCapture, ctx.Token).ConfigureAwait(false);
@@ -392,6 +428,9 @@ public sealed class ProxyServer : IDisposable
             error = ex;
         }
 
+        // Stale-connection retry: a reused keep-alive connection may have been closed by the server while idle,
+        // which only shows up as a failure on the next write/read. Retrying is safe only if the whole request
+        // was already read from the client and fully captured (a truncated capture can't be replayed).
         if (response is null && upstream.Reused && requestBodyDone && !requestCapture.Truncated)
         {
             DropUpstream(ctx);
@@ -418,10 +457,7 @@ public sealed class ProxyServer : IDisposable
         if (response is null)
         {
             DropUpstream(ctx);
-            if (ctx.Token.IsCancellationRequested)
-            {
-                throw new OperationCanceledException(ctx.Token);
-            }
+            ctx.Token.ThrowIfCancellationRequested();
 
             var message = error switch
             {
@@ -439,12 +475,15 @@ public sealed class ProxyServer : IDisposable
         session.ResponseHeaders = response.Headers.Clone();
         RaiseUpdated(session);
 
+        // 101 Switching Protocols (typically a WebSocket upgrade): after the handshake the connection no
+        // longer carries HTTP, so stop parsing and just shuttle bytes in both directions.
         if (response.StatusCode == 101)
         {
             // Protocol switch (WebSocket): forward the handshake, then relay raw bytes both ways.
             session.Kind = SessionKind.WebSocket;
             await ctx.ClientStream.WriteAsync(
                 Http1.SerializeResponseHead(response.Version, response.StatusCode, response.ReasonPhrase, response.Headers), ctx.Token).ConfigureAwait(false);
+            // Ownership moves to the using block below; the connection can't be reused for HTTP afterwards.
             ctx.Upstream = null;
             using (upstream)
             {
@@ -455,8 +494,10 @@ public sealed class ProxyServer : IDisposable
         }
 
         var (responseKind, responseLength) = Http1.GetResponseFraming(head.Method, response.StatusCode, response.Headers);
+        // Offer the body to the tap (e.g. media capture) only if the response actually has one.
         var sink = responseKind == BodyKind.None ? null : OpenTapSink(session);
         var responseCapture = new BodyCapture(
+            // A sink that stores the body elsewhere asks for a smaller in-memory copy to avoid keeping it twice.
             sink is null ? _options.MaxCapturedBodyBytes : Math.Min(sink.MemoryCaptureLimit, _options.MaxCapturedBodyBytes), sink);
         try
         {
@@ -481,6 +522,7 @@ public sealed class ProxyServer : IDisposable
         SetResponseBody(session, responseCapture);
         Complete(session);
 
+        // A body delimited by connection close leaves nothing to reuse, so the upstream is always dropped then.
         bool serverWantsClose = responseKind == BodyKind.UntilClose || Http1.WantsClose(response.Version, response.Headers);
         if (serverWantsClose)
         {
@@ -523,6 +565,8 @@ public sealed class ProxyServer : IDisposable
                 return null;
             }
 
+            // 1xx interim responses precede the real one and carry no body. 101 is excluded because it is final
+            // (the protocol switches). 100 is not forwarded: the proxy already sent its own (or the client didn't ask).
             if (head.StatusCode is >= 100 and < 200 && head.StatusCode != 101)
             {
                 // Interim response (e.g. 103 Early Hints): forward it and keep waiting.
@@ -538,6 +582,8 @@ public sealed class ProxyServer : IDisposable
         }
     }
 
+    // Replays a captured request body for the stale-connection retry, re-creating the original framing:
+    // a chunked request must be re-chunked (a single chunk plus the terminating zero-size chunk).
     private static async Task WriteCapturedBodyAsync(Stream output, BodyKind kind, byte[] body, CancellationToken ct)
     {
         if (kind == BodyKind.None)
@@ -579,12 +625,16 @@ public sealed class ProxyServer : IDisposable
             var ssl = new SslStream(stream, leaveInnerStreamOpen: false);
             try
             {
+                // The same timeout applies to the TLS handshake; the linked token also honours connection shutdown.
                 using var timeout = CancellationTokenSource.CreateLinkedTokenSource(ctx.Token);
                 timeout.CancelAfter(_options.ConnectTimeout);
                 await ssl.AuthenticateAsClientAsync(new SslClientAuthenticationOptions
                 {
                     TargetHost = host,
+                    // Offer only http/1.1 via ALPN: the proxy parses HTTP/1.1 only, so HTTP/2 must not be negotiated.
                     ApplicationProtocols = [SslApplicationProtocol.Http11],
+                    // Skip online CRL/OCSP lookups to avoid slow handshakes. The server certificate chain, name and
+                    // expiry are still validated (default validation is not overridden), so bad upstreams are rejected.
                     CertificateRevocationCheckMode = X509RevocationMode.NoCheck,
                 }, timeout.Token).ConfigureAwait(false);
             }
@@ -609,6 +659,8 @@ public sealed class ProxyServer : IDisposable
 
     private async Task<NetworkStream> ConnectAsync(string host, int port, CancellationToken ct)
     {
+        // This overload with no address family creates a dual-mode socket (IPv6 with IPv4 allowed), so the
+        // DnsEndPoint connect can try whichever address family the host resolves to.
         var socket = new Socket(SocketType.Stream, ProtocolType.Tcp) { NoDelay = true };
         using var timeout = CancellationTokenSource.CreateLinkedTokenSource(ct);
         timeout.CancelAfter(_options.ConnectTimeout);
@@ -616,6 +668,7 @@ public sealed class ProxyServer : IDisposable
         {
             await socket.ConnectAsync(new DnsEndPoint(host, port), timeout.Token).ConfigureAwait(false);
         }
+        // Cancellation without the caller's token being cancelled means our own connect timeout fired.
         catch (OperationCanceledException) when (!ct.IsCancellationRequested)
         {
             socket.Dispose();
@@ -647,6 +700,7 @@ public sealed class ProxyServer : IDisposable
             return;
         }
 
+        // CONNECT targets are always "host:port" (authority-form), so the port is always shown (-1 = no default).
         string authority = FormatAuthority(host, port, -1);
         // Created only when it will be reported, so successfully decrypted tunnels don't use up IDs.
         Session NewTunnelSession() => new()
@@ -666,6 +720,8 @@ public sealed class ProxyServer : IDisposable
 
         if (decrypt)
         {
+            // When intercepting, the client is told the tunnel is up before any upstream connection exists, because
+            // it speaks first (TLS ClientHello); the real connection is made per decrypted request instead.
             await ctx.ClientStream.WriteAsync("HTTP/1.1 200 Connection Established\r\n\r\n"u8.ToArray(), ctx.Token).ConfigureAwait(false);
             int first = await ctx.ClientReader.PeekByteAsync(ctx.Token).ConfigureAwait(false);
             if (first == -1)
@@ -673,6 +729,7 @@ public sealed class ProxyServer : IDisposable
                 return;
             }
 
+            // Peek (without consuming) at the first byte: 0x16 is the TLS record type "handshake", i.e. a ClientHello.
             if (first == 0x16) // TLS handshake record
             {
                 await InterceptTlsAsync(ctx, NewTunnelSession, ca!, host, port).ConfigureAwait(false);
@@ -681,6 +738,7 @@ public sealed class ProxyServer : IDisposable
             // Not TLS (rare: plain protocol over CONNECT) — fall through to a blind tunnel.
         }
 
+        // Plain pass-through tunnel: the proxy sees only encrypted bytes and can only count them.
         var session = NewTunnelSession();
         RaiseCreated(session);
         NetworkStream upstream;
@@ -690,6 +748,7 @@ public sealed class ProxyServer : IDisposable
         }
         catch (Exception ex) when (IsConnectionError(ex) && !ctx.Token.IsCancellationRequested)
         {
+            // In decrypt mode the client has already received "200", so a 502 can no longer be sent.
             if (!decrypt)
             {
                 await FailWithGatewayErrorAsync(ctx, session, DescribeConnectError(authority, ex)).ConfigureAwait(false);
@@ -721,6 +780,7 @@ public sealed class ProxyServer : IDisposable
 
     private async Task InterceptTlsAsync(ExchangeContext ctx, Func<Session> newSession, CertificateAuthority ca, string host, int port)
     {
+        // Wrap the reader (not the raw socket) so bytes already buffered while peeking the ClientHello are not lost.
         var ssl = new SslStream(new ReaderStream(ctx.ClientReader), leaveInnerStreamOpen: false);
         try
         {
@@ -728,12 +788,17 @@ public sealed class ProxyServer : IDisposable
             timeout.CancelAfter(_options.ConnectTimeout);
             await ssl.AuthenticateAsServerAsync(new SslServerAuthenticationOptions
             {
+                // Called mid-handshake with the client's SNI (Server Name Indication) hostname, so the forged
+                // certificate matches what the client asked for; fall back to the CONNECT host if no SNI was sent.
                 ServerCertificateSelectionCallback = (_, sni) => ca.GetCertificateFor(string.IsNullOrEmpty(sni) ? host : sni),
+                // Advertise only http/1.1 in ALPN so clients don't pick HTTP/2 (or h3), which this proxy can't parse;
+                // browsers then fall back to HTTP/1.1 on the intercepted connection.
                 ApplicationProtocols = [SslApplicationProtocol.Http11],
                 ClientCertificateRequired = false,
                 CertificateRevocationCheckMode = X509RevocationMode.NoCheck,
             }, timeout.Token).ConfigureAwait(false);
         }
+        // Typically the client aborts the handshake because it doesn't trust our root certificate (or pins the real one).
         catch (Exception ex) when (!ctx.Token.IsCancellationRequested)
         {
             await ssl.DisposeAsync().ConfigureAwait(false);
@@ -773,17 +838,21 @@ public sealed class ProxyServer : IDisposable
         HttpStreamReader clientReader, Stream clientStream, HttpStreamReader serverReader, Stream serverStream,
         Session session, CancellationToken ct)
     {
+        // Two pumps run concurrently, one per direction. When either ends (EOF or error), the linked token is
+        // cancelled so the other pump stops too instead of waiting forever on a read.
         using var cts = CancellationTokenSource.CreateLinkedTokenSource(ct);
         var up = PumpAsync(clientReader, serverStream, session.AddBytesUp, cts.Token);
         var down = PumpAsync(serverReader, clientStream, session.AddBytesDown, cts.Token);
 
         await Task.WhenAny(up, down).ConfigureAwait(false);
         cts.Cancel();
+        // Disposing the server side forces any read still blocked on it to complete immediately.
         serverStream.Dispose();
         try
         {
             await Task.WhenAll(up, down).ConfigureAwait(false);
         }
+        // Expected: the cancelled/disposed side throws; the session just ends.
         catch (Exception ex) when (IsConnectionError(ex)) { }
     }
 
@@ -805,6 +874,7 @@ public sealed class ProxyServer : IDisposable
 
     // ---------------------------------------------------------------- local pages and errors
 
+    // Matches loopback names/addresses on the proxy's own port, to avoid forwarding requests to ourselves in a loop.
     private bool IsSelf(string host, int port) =>
         port == Port && (host is "127.0.0.1" or "localhost" or "::1" || host.Equals("localhost", StringComparison.OrdinalIgnoreCase));
 
@@ -813,6 +883,7 @@ public sealed class ProxyServer : IDisposable
         var ca = CertificateAuthority;
         if (path.StartsWith("/wirelensRoot.cer", StringComparison.OrdinalIgnoreCase) && ca is not null)
         {
+            // Cert export gives the public DER certificate only (no private key), safe to hand out to other devices.
             var cert = ca.RootCertificate.Export(X509ContentType.Cert);
             var head = $"HTTP/1.1 200 OK\r\nContent-Type: application/x-x509-ca-cert\r\nContent-Disposition: attachment; filename=\"wirelensRoot.cer\"\r\nContent-Length: {cert.Length}\r\nConnection: close\r\n\r\n";
             await ctx.ClientStream.WriteAsync(Encoding.ASCII.GetBytes(head), ctx.Token).ConfigureAwait(false);
@@ -820,6 +891,7 @@ public sealed class ProxyServer : IDisposable
             return;
         }
 
+        // Braces are escaped as {"{"} because this is an interpolated raw string literal.
         var html = $"""
             <!doctype html><html><head><meta charset="utf-8"><title>wirelens</title>
             <style>body{"{"}font-family:system-ui,sans-serif;max-width:40em;margin:4em auto;line-height:1.5{"}"}</style></head>
@@ -833,6 +905,7 @@ public sealed class ProxyServer : IDisposable
 
     private async Task FailWithGatewayErrorAsync(ExchangeContext ctx, Session session, string message)
     {
+        // Record the synthesized 502 on the session too, so the inspector shows what the client actually received.
         var body = Encoding.UTF8.GetBytes($"wirelens: {message}\n");
         session.StatusCode = 502;
         session.ReasonPhrase = "Bad Gateway";
@@ -854,6 +927,7 @@ public sealed class ProxyServer : IDisposable
         try
         {
             var bytes = Encoding.UTF8.GetBytes(body);
+            // Connection: close because the proxy stops reading from this client after an error/local page.
             var head = $"HTTP/1.1 {status} {reason}\r\nContent-Type: {contentType}\r\nContent-Length: {bytes.Length}\r\nConnection: close\r\n\r\n";
             await stream.WriteAsync(Encoding.ASCII.GetBytes(head), ct).ConfigureAwait(false);
             await stream.WriteAsync(bytes, ct).ConfigureAwait(false);
@@ -898,6 +972,7 @@ public sealed class ProxyServer : IDisposable
             return;
         }
 
+        // Invoke subscribers one by one so an exception in one doesn't prevent the others from running.
         foreach (Action<Session> h in handler.GetInvocationList())
         {
             try
@@ -931,6 +1006,8 @@ public sealed class ProxyServer : IDisposable
         }
 
         int authStart = sep + 3;
+        // The authority ends at the first '/', '?' or '#'. A query without a path ("http://h?x") gets "/" added below,
+        // and the fragment is never sent to a server, so it is dropped.
         int pathStart = target.IndexOfAny(['/', '?', '#'], authStart);
         string authority = pathStart < 0 ? target[authStart..] : target[authStart..pathStart];
         pathAndQuery = pathStart < 0 ? "/" : target[pathStart..];
@@ -951,6 +1028,8 @@ public sealed class ProxyServer : IDisposable
             authority = authority[(at + 1)..];
         }
 
+        // WebSocket URLs use ws/wss, but on the wire they are plain HTTP(S) requests with an Upgrade header,
+        // so map them to http/https after choosing the default port.
         int defaultPort = scheme is "https" or "wss" ? 443 : 80;
         if (scheme == "ws")
         {
@@ -974,6 +1053,7 @@ public sealed class ProxyServer : IDisposable
             return false;
         }
 
+        // IPv6 literals are bracketed ("[::1]:8080") because they contain colons; use the last colon otherwise.
         string portText = "";
         if (authority.StartsWith('['))
         {
@@ -1019,10 +1099,13 @@ public sealed class ProxyServer : IDisposable
 
     private static string FormatAuthority(string host, int port, int defaultPort)
     {
+        // Re-add brackets that were stripped from IPv6 literals (a colon in the host can only be IPv6).
         string h = host.Contains(':') ? $"[{host}]" : host;
         return port == defaultPort ? h : $"{h}:{port}";
     }
 
+    // Content codings the inspector can't decompress: zstd, plus "dcb"/"dcz" (Brotli/Zstandard with a shared
+    // dictionary). Removing them from Accept-Encoding makes servers choose gzip/deflate/Brotli instead.
     private static readonly string[] s_unsupportedEncodings = ["zstd", "dcb", "dcz"];
 
     private static void StripUnsupportedEncodings(HeaderList headers)

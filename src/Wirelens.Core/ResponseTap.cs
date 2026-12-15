@@ -21,6 +21,7 @@ public interface IResponseSink
     /// </summary>
     int MemoryCaptureLimit { get; }
 
+    // Note: the bytes are still content-encoded (e.g. gzip) as sent on the wire; only HTTP framing is removed.
     /// <summary>Receives the decoded-framing body bytes (no chunk headers) in order.</summary>
     void Write(ReadOnlySpan<byte> data);
 

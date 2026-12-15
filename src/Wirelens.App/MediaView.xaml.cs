@@ -19,6 +19,8 @@ public sealed partial class MediaView : UserControl
     private AppSettings? _settings;
     private DispatcherQueueTimer? _timer;
     private MediaItemViewModel? _selected;
+    // Set by (frequent) item updates and consumed by the 500 ms timer, so the detail panel is rebuilt
+    // at a bounded rate instead of once per captured segment.
     private bool _detailsDirty;
     private bool _decryptionOn;
     private bool _busy;
@@ -40,6 +42,8 @@ public sealed partial class MediaView : UserControl
         _library = library;
         _settings = settings;
 
+        // MediaLibrary raises its events on proxy worker threads, but XAML objects may only be touched on the UI thread,
+        // so each handler is marshaled through the control's DispatcherQueue (TryEnqueue returns false if shutting down).
         library.ItemChanged += info => DispatcherQueue.TryEnqueue(() => OnItemChanged(info));
         library.Cleared += () => DispatcherQueue.TryEnqueue(OnCleared);
         library.Warning += message => DispatcherQueue.TryEnqueue(() =>
@@ -50,6 +54,7 @@ public sealed partial class MediaView : UserControl
         SaveFolderBox.Text = settings.SaveFolder;
         UpdateFfmpegStatus();
 
+        // DispatcherQueueTimer ticks on the UI thread, so the handler can use controls directly.
         // Segments arrive many times a second; refresh the detail panel and cache size at most twice a second.
         _timer = DispatcherQueue.CreateTimer();
         _timer.Interval = TimeSpan.FromMilliseconds(500);
@@ -97,6 +102,7 @@ public sealed partial class MediaView : UserControl
 
         vm = new MediaItemViewModel(info);
         _byId[info.Id] = vm;
+        // (ObservableCollection changes must also happen on the UI thread.)
         _items.Insert(0, vm); // newest first
         UpdateEmptyState();
         CountChanged?.Invoke(_items.Count);
@@ -116,6 +122,7 @@ public sealed partial class MediaView : UserControl
 
     private void MediaList_SelectionChanged(object sender, SelectionChangedEventArgs e)
     {
+        // SelectedItem is null when the selection is cleared (e.g. the list was emptied).
         _selected = MediaList.SelectedItem as MediaItemViewModel;
         StopPlayer();
         ResultBar.IsOpen = false;
@@ -203,16 +210,18 @@ public sealed partial class MediaView : UserControl
     }
 
     /// <summary>Fills a track picker with "automatic" plus each track, keeping the user's choice.</summary>
-    private static void SetTracks(ComboBox box, IReadOnlyList<MediaTrackInfo> tracks)
+    private static void SetTracks(ComboBox box, List<MediaTrackInfo> tracks)
     {
         var choices = new List<TrackChoice> { new(null, "Best captured (automatic)") };
         choices.AddRange(tracks.Select(t => new TrackChoice(t.Key, $"{t.Label} — {Coverage(t)}")));
 
         if (box.ItemsSource is List<TrackChoice> current && current.SequenceEqual(choices))
         {
+            // Resetting ItemsSource would close the drop-down and lose the selection.
             return; // unchanged; don't disturb an open drop-down
         }
 
+        // Remember the user's choice by track key, since the ComboBox items are rebuilt as new tracks appear.
         var selectedKey = (box.SelectedItem as TrackChoice)?.Key;
         box.ItemsSource = choices;
         box.SelectedItem = choices.FirstOrDefault(c => c.Key == selectedKey) ?? choices[0];
@@ -224,7 +233,8 @@ public sealed partial class MediaView : UserControl
         : t.Coverage is { } c ? $"{Math.Floor(c * 100)}% captured"
         : $"{BodyFormatter.FormatSize(t.CapturedBytes)} captured";
 
-    private string? SelectedKey(ComboBox box) =>
+    // A null key means "automatic": a hidden audio box must not contribute a stale selection.
+    private static string? SelectedKey(ComboBox box) =>
         box.Visibility == Visibility.Visible ? (box.SelectedItem as TrackChoice)?.Key : null;
 
     // ------------------------------------------------------------------ preview & save
@@ -236,6 +246,7 @@ public sealed partial class MediaView : UserControl
             return;
         }
 
+        // Remember which item was requested: the user may select another while the (slow) build runs.
         int id = _selected.Id;
         StopPlayer();
         SetBusy(true, "Building a preview…");
@@ -249,6 +260,8 @@ public sealed partial class MediaView : UserControl
 
             if (result.Success && result.OutputPath is not null)
             {
+                // MediaPlayerElement.Source takes a Windows.Media.Core.MediaSource (not a plain Uri); setting it loads the
+                // temporary preview file and, with AutoPlay, starts playback.
                 Player.Source = MediaSource.CreateFromUri(new Uri(result.OutputPath));
                 PlayerHint.Text = "";
                 if (result.Message != "Saved.")
@@ -328,12 +341,15 @@ public sealed partial class MediaView : UserControl
     {
         if (_lastSavedFile is not null && File.Exists(_lastSavedFile))
         {
+            // "explorer.exe /select,<file>" opens the folder with the file highlighted; UseShellExecute is required to launch it this way.
             Process.Start(new ProcessStartInfo("explorer.exe", $"/select,\"{_lastSavedFile}\"") { UseShellExecute = true });
         }
     }
 
     private void StopPlayer()
     {
+        // Pause and clear the source so the player releases its handle on the preview file (otherwise it stays locked
+        // and can't be deleted when the cache is cleared). MediaPlayer is null until a source has been set.
         Player.MediaPlayer?.Pause();
         Player.Source = null;
         PlayerHint.Text = "";

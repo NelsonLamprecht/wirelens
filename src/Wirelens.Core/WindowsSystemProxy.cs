@@ -16,6 +16,8 @@ public static class WindowsSystemProxy
 {
     private const string KeyPath = @"Software\Microsoft\Windows\CurrentVersion\Internet Settings";
 
+    // ProxyEnable is a REG_DWORD (1 = on). ProxyServer is "host:port" (or a per-protocol list),
+    // ProxyOverride is the semicolon-separated bypass list, and AutoConfigURL is the PAC script address.
     public sealed record ProxySettings(int ProxyEnable, string? ProxyServer, string? ProxyOverride, string? AutoConfigUrl);
 
     public static ProxySettings Read()
@@ -47,6 +49,7 @@ public static class WindowsSystemProxy
 
         // A PAC script takes precedence over the manual proxy, so it is removed while capturing
         // and put back on restore.
+        // (The backup written above still holds the original value.)
         Write(current with { ProxyEnable = 1, ProxyServer = proxyAddress, AutoConfigUrl = null });
     }
 
@@ -68,6 +71,7 @@ public static class WindowsSystemProxy
         }
 
         // If the backup is unreadable, at least switch the proxy off.
+        // (Otherwise traffic would keep going to a proxy that is no longer running and connectivity would appear lost.)
         Write(saved ?? Read() with { ProxyEnable = 0 });
         File.Delete(backupFile);
         return true;
@@ -97,6 +101,10 @@ public static class WindowsSystemProxy
         }
     }
 
+    // WinINet option codes. Editing the registry alone doesn't notify running apps: SETTINGS_CHANGED (39)
+    // tells WinINet clients to re-read the proxy settings, and REFRESH (37) makes them reload the cached
+    // settings now. Sending SETTINGS_CHANGED followed by REFRESH is the sequence Microsoft documents
+    // for applying proxy changes to running applications.
     private const int INTERNET_OPTION_SETTINGS_CHANGED = 39;
     private const int INTERNET_OPTION_REFRESH = 37;
 
@@ -105,10 +113,12 @@ public static class WindowsSystemProxy
 
     private static void NotifySettingsChanged()
     {
+        // A null handle applies the option process-wide/globally rather than to one internet session.
         InternetSetOption(IntPtr.Zero, INTERNET_OPTION_SETTINGS_CHANGED, IntPtr.Zero, 0);
         InternetSetOption(IntPtr.Zero, INTERNET_OPTION_REFRESH, IntPtr.Zero, 0);
     }
 }
 
+// Source-generated JSON context: avoids runtime reflection (trimming/AOT friendly) for the backup file.
 [JsonSerializable(typeof(WindowsSystemProxy.ProxySettings))]
 internal sealed partial class ProxyJsonContext : JsonSerializerContext;

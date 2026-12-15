@@ -23,6 +23,8 @@ internal sealed class HttpStreamReader
     /// <summary>Number of bytes already buffered and available without touching the network.</summary>
     public int BufferedCount => _len - _pos;
 
+    // Refills the buffer only when it is fully consumed; returns false on end of stream.
+    // A single read may return fewer bytes than requested, so callers must loop.
     private async ValueTask<bool> FillAsync(CancellationToken ct)
     {
         if (_pos < _len)
@@ -38,6 +40,7 @@ internal sealed class HttpStreamReader
     /// <summary>Reads one line (without the CRLF). Returns null on a clean end of stream.</summary>
     public async ValueTask<string?> ReadLineAsync(int maxLength, CancellationToken ct)
     {
+        // A line can span several network reads, so accumulate bytes until '\n' is found.
         var line = new ArrayBufferWriter<byte>(128);
         while (true)
         {
@@ -51,6 +54,7 @@ internal sealed class HttpStreamReader
                 throw new IOException("Connection closed in the middle of a line.");
             }
 
+            // Split on '\n' alone and drop an optional preceding '\r' afterwards: tolerates bare-LF peers.
             var span = _buffer.AsSpan(_pos, _len - _pos);
             int nl = span.IndexOf((byte)'\n');
             if (nl >= 0)
@@ -74,6 +78,7 @@ internal sealed class HttpStreamReader
             bytes = bytes[..^1];
         }
 
+        // Latin-1 maps every byte to one char, so arbitrary header bytes survive a round trip.
         return Encoding.Latin1.GetString(bytes);
     }
 
@@ -102,6 +107,7 @@ internal sealed class HttpStreamReader
     }
 
     /// <summary>Returns the next byte without consuming it, or -1 at end of stream.</summary>
+    // Used by the proxy to sniff whether a CONNECT tunnel starts with a TLS handshake (record type 0x16).
     public async ValueTask<int> PeekByteAsync(CancellationToken ct)
     {
         if (!await FillAsync(ct).ConfigureAwait(false))
@@ -122,6 +128,8 @@ internal sealed class ReaderStream(HttpStreamReader reader) : Stream
 {
     private readonly Stream _inner = reader.BaseStream;
 
+    // Reads must come from the reader (which may hold bytes already pulled off the socket, such as
+    // the start of a TLS ClientHello); writes can bypass it because the reader never buffers output.
     public override bool CanRead => true;
     public override bool CanSeek => false;
     public override bool CanWrite => true;

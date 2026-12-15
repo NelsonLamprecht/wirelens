@@ -9,12 +9,16 @@ internal sealed class CapturedPiece
     public required string Url { get; init; }
     public required string FilePath { get; init; }
     public string? ContentType { get; init; }
+    // Content-Encoding of the response (gzip/br/deflate). The sink decompresses such bodies when the
+    // download completes (see PieceSink.Complete), so the file on disk always holds plain media bytes.
     public string? ContentEncoding { get; init; }
     public string? PageUrl { get; init; }
+    // For a 206 Partial Content response, "Content-Range: bytes 100-199/1000" means this body is bytes 100..199 (inclusive)
+    // of a 1000-byte resource; players fetch large files this way.
     /// <summary>Byte offset of this body within the full resource (from Content-Range), 0 for a whole response.</summary>
     public long Start { get; init; }
     /// <summary>Size of the whole resource if known (Content-Range total, or Content-Length of a 200).</summary>
-    public long? TotalLength { get; init; }
+    public long? TotalLength { get; set; }
     public long? ExpectedLength { get; init; }
     public long Length { get; set; }
     public bool Complete { get; set; }
@@ -27,14 +31,76 @@ internal sealed class CapturedPiece
 
     public Stream OpenRead()
     {
-        Stream file = new FileStream(FilePath, FileMode.Open, FileAccess.Read, FileShare.ReadWrite | FileShare.Delete, 81920);
-        return ContentEncoding?.Trim().ToLowerInvariant() switch
+        // FileShare.ReadWrite | Delete: the file may still be open for writing by the capture sink, and "Clear" must be able to delete it.
+        return new FileStream(FilePath, FileMode.Open, FileAccess.Read, FileShare.ReadWrite | FileShare.Delete, 81920);
+    }
+
+    /// <summary>
+    /// Replaces a compressed body on disk with its decompressed bytes and updates the lengths to match.
+    /// Returns false if the encoding is unknown or the data is corrupt.
+    /// </summary>
+    public bool TryDecodeInPlace()
+    {
+        var encoding = ContentEncoding?.Trim().ToLowerInvariant();
+        if (encoding is null)
         {
-            "gzip" or "x-gzip" => new GZipStream(file, CompressionMode.Decompress),
-            "br" => new BrotliStream(file, CompressionMode.Decompress),
-            "deflate" => new ZLibStream(file, CompressionMode.Decompress),
-            _ => file,
-        };
+            return true;
+        }
+
+        var decodedPath = FilePath + ".decoded";
+        try
+        {
+            if (encoding == "deflate")
+            {
+                // "deflate" is supposed to be zlib-wrapped, but some servers send raw deflate.
+                try
+                {
+                    Decode(stream => new ZLibStream(stream, CompressionMode.Decompress));
+                }
+                catch (InvalidDataException)
+                {
+                    Decode(stream => new DeflateStream(stream, CompressionMode.Decompress));
+                }
+            }
+            else if (encoding is "gzip" or "x-gzip")
+            {
+                Decode(stream => new GZipStream(stream, CompressionMode.Decompress));
+            }
+            else if (encoding == "br")
+            {
+                Decode(stream => new BrotliStream(stream, CompressionMode.Decompress));
+            }
+            else
+            {
+                return false;
+            }
+
+            File.Move(decodedPath, FilePath, overwrite: true);
+            Length = new FileInfo(FilePath).Length;
+            TotalLength = Length;
+            return true;
+        }
+        catch (Exception ex) when (ex is InvalidDataException or IOException or UnauthorizedAccessException)
+        {
+            try
+            {
+                File.Delete(decodedPath);
+            }
+            catch (Exception cleanupError) when (cleanupError is IOException or UnauthorizedAccessException)
+            {
+                // Best effort: the leftover file sits in the cache folder, which is deleted on exit.
+            }
+
+            return false;
+        }
+
+        void Decode(Func<Stream, Stream> decompressor)
+        {
+            using var input = new FileStream(FilePath, FileMode.Open, FileAccess.Read, FileShare.Read | FileShare.Delete);
+            using var decoded = decompressor(input);
+            using var output = new FileStream(decodedPath, FileMode.Create, FileAccess.Write, FileShare.None);
+            decoded.CopyTo(output);
+        }
     }
 
     public void Delete()
@@ -53,6 +119,8 @@ internal sealed record PieceSlice(CapturedPiece Piece, long Offset, long Length)
 {
     public void CopyTo(Stream output)
     {
+        // A slice is "bytes [Offset, Offset+Length) of this piece": one piece (e.g. a big byte-ranged file)
+        // can hold many HLS/DASH segments, and one segment is never split across the slices of different pieces.
         using var input = Piece.OpenRead();
         if (Offset > 0)
         {
@@ -62,6 +130,7 @@ internal sealed record PieceSlice(CapturedPiece Piece, long Offset, long Length)
             }
             else
             {
+                // Decompression streams can't seek, so read and discard.
                 Skip(input, Offset);
             }
         }
@@ -96,6 +165,8 @@ internal sealed record PieceSlice(CapturedPiece Piece, long Offset, long Length)
     }
 }
 
+// Players often request the same segment twice (seeking, quality switches, rebuffering). Keeping only the
+// first copy avoids duplicates in the rebuilt file and wasted disk space.
 internal enum PieceMatch
 {
     /// <summary>The piece isn't part of this track.</summary>
@@ -119,6 +190,8 @@ internal abstract class MediaTrack
     public string? Codecs { get; set; }
     public string? Name { get; set; }
     public string? Language { get; set; }
+    // "ts" = MPEG-2 Transport Stream (HLS segments can be concatenated byte-for-byte); "mp4" = fragmented MP4/CMAF,
+    // where an init segment (moov) must come first and the media fragments (moof+mdat) are appended after it.
     /// <summary>Container of the assembled output: "ts", "mp4", "webm", "aac", "mp3"…</summary>
     public string Container { get; set; } = "mp4";
 
@@ -164,6 +237,7 @@ internal abstract class MediaTrack
 
             if (Codecs is not null)
             {
+                // Codec strings look like "avc1.64001f,mp4a.40.2" (RFC 6381): keep the first codec's family, e.g. "avc1".
                 parts.Add(Codecs.Split(',')[0].Split('.')[0]);
             }
 
@@ -185,6 +259,8 @@ internal abstract class MediaTrack
 internal sealed class SegmentListTrack : MediaTrack
 {
     private readonly List<SegmentRef> _segments = new();
+    // Segments are identified by URL plus byte offset (see KeyOf). Several segments can share one URL when a
+    // playlist uses byte ranges, so URL -> list of indexes is kept too for matching incoming responses.
     private readonly Dictionary<string, int> _indexByKey = new();
     private readonly Dictionary<string, List<int>> _indexesByUrl = new();
     private readonly Dictionary<int, PieceSlice> _captured = new();
@@ -203,6 +279,7 @@ internal sealed class SegmentListTrack : MediaTrack
     /// <summary>Sets or extends the segment list. Live playlists are re-fetched; new segments are appended.</summary>
     public void UpdateSegments(IEnumerable<SegmentRef> segments, SegmentRef? init)
     {
+        // Live playlists slide: each refetch repeats recent segments, so already-known ones (by key) are skipped.
         _init ??= init;
         foreach (var segment in segments)
         {
@@ -236,6 +313,7 @@ internal sealed class SegmentListTrack : MediaTrack
         bool matched = false, added = false;
 
         // Keep the first copy of each segment; players re-fetch segments after seeking or rebuffering.
+        // Only fully downloaded responses (Complete) are used; an aborted download would corrupt the output.
         if (_init is not null && piece.Url == _init.Url && Slice(_init, piece) is { } initSlice)
         {
             matched = true;
@@ -280,6 +358,8 @@ internal sealed class SegmentListTrack : MediaTrack
     /// <summary>The part of <paramref name="piece"/> that holds <paramref name="segment"/>, if it's all there.</summary>
     private static PieceSlice? Slice(SegmentRef segment, CapturedPiece piece)
     {
+        // No byte range: the segment is a whole resource, so the piece must be a complete response.
+        // With a range, the captured body must cover [offset, offset+length) of the resource.
         if (segment.Offset is not { } offset || segment.Length is not { } length)
         {
             return piece.IsWholeResource ? new PieceSlice(piece, 0, piece.Length) : null;
@@ -306,6 +386,8 @@ internal sealed class SegmentListTrack : MediaTrack
                 "The stream's initialization segment wasn't captured, so it can't be rebuilt. Reload the page and play it again.");
         }
 
+        // Output spans from the first to the last captured segment. Gaps inside that span are counted as "missing";
+        // segments before/after it simply weren't played (e.g. the viewer started mid-video).
         int written = 0, missing = 0, first = -1, last = -1;
         for (int i = 0; i < _segments.Count; i++)
         {
@@ -354,6 +436,8 @@ internal sealed class RangeFileTrack : MediaTrack
     public override IEnumerable<CapturedPiece> Pieces => _pieces;
     public override long CapturedBytes => CoveredBytes();
     public override double? Coverage => TotalLength is > 0 ? Math.Min(1, CoveredBytes() / (double)TotalLength.Value) : null;
+    // Complete means bytes 0..TotalLength are all present without gaps (a player may only fetch the middle,
+    // or the MP4 "moov" index at the end, so gaps are common).
     public bool IsComplete => TotalLength is { } total && ContiguousPrefix() >= total;
 
     public override PieceMatch TryAccept(CapturedPiece piece)
@@ -377,6 +461,7 @@ internal sealed class RangeFileTrack : MediaTrack
         return PieceMatch.Accepted;
     }
 
+    // Merges the captured byte ranges into disjoint [Start, End) intervals (classic interval-union sweep over sorted starts).
     private List<(long Start, long End)> Intervals()
     {
         var merged = new List<(long Start, long End)>();
@@ -405,6 +490,8 @@ internal sealed class RangeFileTrack : MediaTrack
     public override TrackPlan Plan(int maxSegments = int.MaxValue)
     {
         // Write the contiguous run of bytes from offset 0, choosing pieces that reach furthest.
+        // Overlapping range responses are common (players re-request ranges), so at each position pick the
+        // piece that extends the output the furthest. For thumbnails only the first 4 MB is needed.
         long limit = maxSegments == int.MaxValue ? long.MaxValue : 4L * 1024 * 1024;
         var slices = new List<PieceSlice>();
         long position = 0;
