@@ -13,7 +13,7 @@ using Wirelens.Core.Media;
 
 namespace Wirelens.App;
 
-public sealed partial class MainWindow : Window
+public sealed partial class MainWindow : Window, IDisposable
 {
     public const string WindowTitle = "wirelens";
     // Upper bound on retained sessions (each can hold captured bodies in memory); when exceeded, the oldest
@@ -524,9 +524,16 @@ public sealed partial class MainWindow : Window
     {
         _tunnelTimer.Stop();
         TryRestoreSystemProxy();
-        _proxy.Dispose();
         MediaPanel.Shutdown();
-        // Stop the proxy (above) before disposing the media library it feeds.
+        Dispose();
+    }
+
+    /// <summary>Stops the proxy and releases the media cache and certificate authority. Called when the window closes.</summary>
+    public void Dispose()
+    {
+        // Stop the proxy before disposing the media library it feeds.
+        _proxy.Dispose();
         _media.Dispose(); // deletes the cached pieces; saved videos are kept
+        _ca.Dispose();
     }
 }

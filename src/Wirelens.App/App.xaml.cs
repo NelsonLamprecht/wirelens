@@ -3,6 +3,8 @@ using Microsoft.UI.Xaml;
 
 namespace Wirelens.App;
 
+[System.Diagnostics.CodeAnalysis.SuppressMessage("Reliability", "CA1001:Types that own disposable fields should be disposable",
+    Justification = "The single-instance mutex must be held for the whole process lifetime; Windows releases it when the process exits.")]
 public partial class App : Application
 {
     private MainWindow? _window;
