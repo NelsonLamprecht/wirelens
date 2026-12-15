@@ -6,6 +6,12 @@ on:
   pull_request:
   workflow_dispatch:
 
+# Security notes for a public repo:
+# - Runs on `pull_request` (never `pull_request_target`): code from forks gets a read-only token and
+#   no secrets. This workflow uses no secrets at all.
+# - Third-party actions are pinned to full commit SHAs (Dependabot keeps them current), and checkout
+#   does not leave the token in the working copy.
+# - Untrusted event fields (PR titles, branch names, etc.) are never interpolated into scripts.
 permissions:
   contents: read
 
@@ -17,6 +23,9 @@ jobs:
   windows:
     name: Windows ${{ matrix.platform }}
     runs-on: windows-latest
+    timeout-minutes: 30
+    permissions:
+      contents: read
     strategy:
       fail-fast: false
       matrix:
@@ -27,9 +36,11 @@ jobs:
             rid: win-arm64
 
     steps:
-      - uses: actions/checkout@v6
+      - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6.1.0
+        with:
+          persist-credentials: false
 
-      - uses: actions/setup-dotnet@v5
+      - uses: actions/setup-dotnet@26b0ec14cb23fa6904739307f278c14f94c95bf1 # v5.4.0
         with:
           dotnet-version: 10.0.x
 
@@ -162,7 +173,7 @@ jobs:
 
       - name: Upload smoke test screenshots
         if: always() && matrix.platform == 'x64'
-        uses: actions/upload-artifact@v6
+        uses: actions/upload-artifact@b7c566a772e6b6bfb58ed0dc250532a479d7789f # v6.0.0
         with:
           name: smoke-test-screenshots
           path: smoke/
@@ -170,7 +181,7 @@ jobs:
           retention-days: 14
 
       - name: Upload wirelens
-        uses: actions/upload-artifact@v6
+        uses: actions/upload-artifact@b7c566a772e6b6bfb58ed0dc250532a479d7789f # v6.0.0
         with:
           name: wirelens-${{ matrix.rid }}
           path: publish/wirelens-${{ matrix.rid }}/

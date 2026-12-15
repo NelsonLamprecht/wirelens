@@ -1,0 +1,7 @@
+# Every change is reviewed by the maintainer. Changes to CI, repo automation and agent
+# instructions deserve extra care because they control what runs on build machines.
+*                   @NelsonLamprecht
+/.github/           @NelsonLamprecht
+/AGENTS.md          @NelsonLamprecht
+/nuget.config       @NelsonLamprecht
+/global.json        @NelsonLamprecht
