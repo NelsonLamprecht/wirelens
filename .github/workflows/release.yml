@@ -1,0 +1,159 @@
+name: Release
+
+# Makes a GitHub Release with a semantic version (https://semver.org) and the build's zips attached,
+# so every version is listed under the repository's Releases page.
+#
+# Two ways to start one:
+# - Actions > Release > Run workflow (on main): pick patch, minor or major, and optionally a
+#   pre-release label such as beta.1. The next version is worked out from the newest release tag.
+# - Push a tag yourself: git tag v1.2.3 && git push origin v1.2.3
+#
+# Security notes (see build.yml for the rest):
+# - Only the final job can write, and only to repository contents (to create the tag and release).
+#   The build itself runs with a read-only token. No secrets are used.
+# - Workflow inputs and tag names are passed through env, never interpolated into scripts, and the
+#   version must match the semver pattern before anything uses it.
+on:
+  push:
+    tags: ['v*']
+  workflow_dispatch:
+    inputs:
+      bump:
+        description: Which part of the version to increase
+        type: choice
+        options: [patch, minor, major]
+        default: patch
+      prerelease:
+        description: Optional pre-release label, for example beta.1 or rc.1 (leave empty for a normal release)
+        type: string
+        default: ''
+
+permissions:
+  contents: read
+
+# One release at a time, and never cancel one halfway through.
+concurrency:
+  group: release
+  cancel-in-progress: false
+
+jobs:
+  version:
+    name: Work out version
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    permissions:
+      contents: read
+    outputs:
+      version: ${{ steps.version.outputs.version }}
+      tag: ${{ steps.version.outputs.tag }}
+      prerelease: ${{ steps.version.outputs.prerelease }}
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+          fetch-depth: 0 # all tags, to find the newest version
+
+      - name: Work out and check the version
+        id: version
+        env:
+          EVENT: ${{ github.event_name }}
+          REF: ${{ github.ref }}
+          REF_NAME: ${{ github.ref_name }}
+          BUMP: ${{ inputs.bump }}
+          PRERELEASE: ${{ inputs.prerelease }}
+        run: |
+          set -euo pipefail
+          # semver.org's pattern, without build metadata (+...), which Windows file versions can't hold.
+          semver='^(0|[1-9][0-9]*)\.(0|[1-9][0-9]*)\.(0|[1-9][0-9]*)(-((0|[1-9][0-9]*|[0-9]*[a-zA-Z-][0-9a-zA-Z-]*)(\.(0|[1-9][0-9]*|[0-9]*[a-zA-Z-][0-9a-zA-Z-]*))*))?$'
+
+          if [ "$EVENT" = push ]; then
+            version="${REF_NAME#v}"
+            if [ "$REF_NAME" = "$version" ] || ! [[ "$version" =~ $semver ]]; then
+              echo "::error::Tag '$REF_NAME' is not a semantic version tag like v1.2.3 or v1.2.3-beta.1."
+              exit 1
+            fi
+          else
+            if [ "$REF" != refs/heads/main ]; then
+              echo "::error::Run releases from main."
+              exit 1
+            fi
+            # Bump from the newest stable tag; pre-release tags are skipped. After 1.2.0, "minor"
+            # with label beta.1 gives 1.3.0-beta.1, and "minor" without a label then gives 1.3.0.
+            latest=$(git tag --list 'v*' | sed 's/^v//' | grep -E '^[0-9]+\.[0-9]+\.[0-9]+$' | sort -V | tail -n1 || true)
+            IFS=. read -r major minor patch <<< "${latest:-0.0.0}"
+            case "$BUMP" in
+              major) version="$((major + 1)).0.0" ;;
+              minor) version="$major.$((minor + 1)).0" ;;
+              *)     version="$major.$minor.$((patch + 1))" ;;
+            esac
+            if [ -n "$PRERELEASE" ]; then version="$version-$PRERELEASE"; fi
+            if ! [[ "$version" =~ $semver ]]; then
+              echo "::error::'$version' is not a valid semantic version. Check the pre-release label."
+              exit 1
+            fi
+            if git rev-parse -q --verify "refs/tags/v$version" > /dev/null; then
+              echo "::error::Tag v$version already exists."
+              exit 1
+            fi
+            echo "Previous stable release: ${latest:-none}"
+          fi
+
+          if [[ "$version" == *-* ]]; then prerelease=true; else prerelease=false; fi
+          echo "Version: $version (pre-release: $prerelease)"
+          {
+            echo "version=$version"
+            echo "tag=v$version"
+            echo "prerelease=$prerelease"
+          } >> "$GITHUB_OUTPUT"
+
+  # The same build, tests and smoke test as every push to main, with the version stamped in.
+  build:
+    name: Build
+    needs: version
+    permissions:
+      contents: read
+    uses: ./.github/workflows/build.yml
+    with:
+      version: ${{ needs.version.outputs.version }}
+
+  release:
+    name: Publish release
+    needs: [version, build]
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    permissions:
+      contents: write # create the tag and the release
+    steps:
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with:
+          pattern: wirelens-win-*
+          path: artifacts
+
+      - name: Zip the builds
+        env:
+          VERSION: ${{ needs.version.outputs.version }}
+        run: |
+          set -euo pipefail
+          mkdir dist
+          for rid in win-x64 win-arm64; do
+            (cd "artifacts/wirelens-$rid" && zip -qr9 "$GITHUB_WORKSPACE/dist/wirelens-$VERSION-$rid.zip" .)
+          done
+          (cd dist && sha256sum -- *.zip > SHA256SUMS.txt && cat SHA256SUMS.txt)
+
+      - name: Create the release
+        env:
+          GH_TOKEN: ${{ github.token }}
+          TAG: ${{ needs.version.outputs.tag }}
+          VERSION: ${{ needs.version.outputs.version }}
+          PRERELEASE: ${{ needs.version.outputs.prerelease }}
+        run: |
+          set -euo pipefail
+          flags=(--generate-notes)
+          if [ "$PRERELEASE" = true ]; then flags+=(--prerelease --latest=false); fi
+          # For a pushed tag the tag already exists and --target is ignored. For a manual run
+          # this creates the tag on the exact commit that was built.
+          gh release create "$TAG" dist/* \
+            --repo "$GITHUB_REPOSITORY" \
+            --target "$GITHUB_SHA" \
+            --title "wirelens $VERSION" \
+            "${flags[@]}"

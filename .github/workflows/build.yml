@@ -5,6 +5,14 @@ on:
     branches: [main]
   pull_request:
   workflow_dispatch:
+  # Release.yml runs this same build (tests and smoke test included) and attaches its artifacts to a
+  # GitHub Release. It passes the semantic version to stamp into the binaries.
+  workflow_call:
+    inputs:
+      version:
+        description: Semantic version to stamp into the binaries (for example 1.2.3 or 1.2.3-beta.1).
+        type: string
+        default: ''
 
 # Security notes for a public repo:
 # - Runs on `pull_request` (never `pull_request_target`): code from forks gets a read-only token and
@@ -15,8 +23,9 @@ on:
 permissions:
   contents: read
 
+# A release build gets its own group, so a push to main can't cancel a release that is building.
 concurrency:
-  group: build-${{ github.ref }}
+  group: build-${{ inputs.version && format('release-{0}', inputs.version) || github.ref }}
   cancel-in-progress: true
 
 jobs:
@@ -70,6 +79,19 @@ jobs:
       - uses: actions/setup-dotnet@0f4a354dd5547a28c70b7853dbd95d5b67886e73 # v6.1.0
         with:
           global-json-file: global.json
+
+      # MSBuild reads environment variables as properties, so every build and publish step below
+      # stamps this version into the file and product versions. Ordinary CI builds skip this
+      # step and keep the SDK default (1.0.0).
+      - name: Set release version
+        if: inputs.version != ''
+        shell: pwsh
+        env:
+          RELEASE_VERSION: ${{ inputs.version }}
+        run: |
+          $prefix, $suffix = $env:RELEASE_VERSION.Split('-', 2)
+          "VersionPrefix=$prefix" >> $env:GITHUB_ENV
+          if ($suffix) { "VersionSuffix=$suffix" >> $env:GITHUB_ENV }
 
       - name: Build engine and console app (warnings are errors)
         run: dotnet build src/Wirelens.Cli/Wirelens.Cli.csproj -c Release
