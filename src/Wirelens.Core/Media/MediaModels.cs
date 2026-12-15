@@ -6,6 +6,8 @@ public enum MediaFormat
     Hls,
     /// <summary>MPEG-DASH (.mpd manifest + segments).</summary>
     Dash,
+    /// <summary>YouTube's SABR protocol (segments wrapped in UMP responses).</summary>
+    Sabr,
     /// <summary>A single media file, possibly fetched in byte ranges.</summary>
     File,
 }

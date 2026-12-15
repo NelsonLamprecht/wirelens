@@ -4,7 +4,7 @@
 set -euo pipefail
 WWW=$(realpath -m "${1:?usage: gen-media.sh WWW_DIR [TLS_PORT]}")
 TLS_PORT=${2:-9443}
-mkdir -p "$WWW"/{hls_ts,hls_fmp4,dash_timeline,dash_number,dash_drm,hls_enc,hls_single}
+mkdir -p "$WWW"/{hls_ts,hls_fmp4,dash_timeline,dash_number,dash_drm,hls_enc,hls_single,sabr_webm}
 
 SRC=(-f lavfi -i testsrc2=size=1280x720:rate=30:duration=20 -f lavfi -i sine=frequency=440:duration=20)
 ENC=(-c:v libx264 -preset ultrafast -g 60 -keyint_min 60 -sc_threshold 0 -pix_fmt yuv420p -c:a aac -b:a 128k)
@@ -33,6 +33,12 @@ for mode in timeline number; do
     -b:v:0 2500k -b:v:1 600k -f dash -seg_duration 2 -use_template 1 -use_timeline "$tl" \
     -adaptation_sets "id=0,streams=v id=1,streams=a" "$WWW/dash_$mode/manifest.mpd"
 done
+
+# WebM segments (VP9 + Opus) for the SABR fixture, at low resolution because VP9 is slow to encode
+run sabr_webm "${FF[@]}" "${SRC[@]}" -map 0:v -map 1:a -vf scale=320:180 -c:v libvpx-vp9 -deadline realtime -cpu-used 8 \
+  -b:v 300k -g 60 -keyint_min 60 -c:a libopus -f dash -seg_duration 2 -dash_segment_type webm \
+  -init_seg_name 'init-stream$RepresentationID$.webm' -media_seg_name 'chunk-stream$RepresentationID$-$Number%05d$.webm' \
+  -adaptation_sets "id=0,streams=v id=1,streams=a" "$WWW/sabr_webm/manifest.mpd"
 
 # Progressive MP4
 run clip "${FF[@]}" "${SRC[@]}" "${ENC[@]}" -movflags +faststart "$WWW/clip.mp4"

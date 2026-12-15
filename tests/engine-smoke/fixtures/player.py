@@ -7,7 +7,7 @@ Configuration (environment variables):
   WL_BASE   base URL of the media server (default https://localhost:9443/)
   WL_WWW    local directory served by the media server (required; used for clip.mp4 size)
 """
-import os, re, ssl, sys, urllib.request
+import json, os, re, ssl, sys, urllib.request
 
 PROXY = os.environ.get("WL_PROXY", "http://127.0.0.1:8877")
 CA = os.environ.get("WL_CA")
@@ -25,6 +25,14 @@ def get(path, page, rng=None):
     req = urllib.request.Request(B + path, headers={"Referer": B + "watch/" + page})
     if rng:
         req.add_header("Range", f"bytes={rng[0]}-{rng[1]}")
+    with opener.open(req, timeout=60) as r:
+        return r.read()
+
+
+def sabr(parts, cut=0):
+    """One SABR exchange. YouTube's player also POSTs, and its Referer is only the site's address."""
+    req = urllib.request.Request(B + "videoplayback?sabr=1", json.dumps({"parts": parts, "cut": cut}).encode(),
+                                 {"Referer": B, "Content-Type": "application/json"})
     with opener.open(req, timeout=60) as r:
         return r.read()
 
@@ -82,4 +90,40 @@ for m in re.finditer(r"#EXT-X-BYTERANGE:(\d+)@(\d+)", t):
 get("dash_drm/manifest.mpd", "drm-movie")
 get("dash_drm/init-stream0.m4s", "drm-movie")
 get("dash_drm/chunk-stream0-00001.m4s", "drm-movie")
+
+
+# 9. SABR, MP4: the whole video, audio and video interleaved
+def mp4(stream, itag, *seqs, **kw):
+    return [{"video": "sabrFull-01", "dir": "dash_timeline", "stream": stream, "itag": itag, "seq": n, **kw} for n in seqs]
+
+
+def described(video, itag, mime, count=10):
+    return {"format": {"video": video, "itag": itag, "ms": 20000, "count": count, "mime": mime}}
+
+
+video_mp4 = described("sabrFull-01", 136, 'video/mp4; codecs="avc1.64001f"')
+audio_mp4 = described("sabrFull-01", 140, 'audio/mp4; codecs="mp4a.40.2"')
+sabr([video_mp4, audio_mp4, {"segments": mp4(0, 136, 0, 1) + mp4(2, 140, 0, 1, 2, 3)}])
+sabr([{"segments": mp4(0, 136, 2, gzip=True) + mp4(2, 140, 4)}, {"segments": mp4(0, 136, 3)}])
+# The player seeks: the response stops inside segment 5, which is then requested again along with one it already had.
+sabr([{"segments": mp4(0, 136, 4)}, {"segments": mp4(0, 136, 5)}], cut=5000)
+sabr([{"segments": mp4(0, 136, 4, 5, 6, 7) + mp4(2, 140, 5, 6, 7, 8, 9, 10)}])
+# A page reload describes the formats again.
+sabr([video_mp4, audio_mp4, {"segments": mp4(0, 136, 0, 8, 9, 10)}])
+
+
+# 10. SABR, WebM: resumed mid-video, so audio (from 4 s) and video (from 8 s) start at different times
+def webm(stream, itag, *seqs):
+    return [{"video": "sabr_Middle", "dir": "sabr_webm", "ext": "webm", "stream": stream, "itag": itag, "seq": n} for n in seqs]
+
+
+sabr([described("sabr_Middle", 247, 'video/webm; codecs="vp9"'), described("sabr_Middle", 251, 'audio/webm; codecs="opus"'),
+      {"segments": webm(0, 247, 0, 5, 6, 7, 8, 9, 10) + webm(1, 251, 0, 3, 4, 5, 6, 7, 8, 9, 10)}])
+# 11. SABR with DRM
+sabr([described("sabrDrm", 243, 'video/webm; codecs="vp9"'),
+      {"segments": [{"video": "sabrDrm", "itag": 243, "seq": 0, "drm_init": True}]}])
+# 12. SABR live stream
+sabr([{"live": "sabrLive"}])
+# 13. SABR where capture started after the formats were described
+sabr([{"segments": [{**s, "video": "sabrLate"} for s in mp4(0, 136, 4, 5)]}])
 print("player done")
