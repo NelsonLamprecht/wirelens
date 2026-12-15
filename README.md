@@ -2,7 +2,7 @@
 
 [![Build](https://github.com/NelsonLamprecht/wirelens/actions/workflows/build.yml/badge.svg)](https://github.com/NelsonLamprecht/wirelens/actions/workflows/build.yml)
 
-A small Fiddler-style traffic viewer for Windows, built with C#, .NET 10 and WinUI 3. It can also
+A small Fiddler-style traffic viewer for Windows, built with C#, .NET 11 and WinUI 3. It can also
 capture streaming video as it plays, so you can review and save it.
 
 wirelens sets itself as the Windows system proxy and lists every HTTP(S) request your PC makes.
@@ -77,9 +77,9 @@ saved, but video and audio may come out as two files, and there are no thumbnail
 ## Requirements
 
 - Windows 10 version 1809 or later, or Windows 11
-- [.NET 10 SDK](https://dotnet.microsoft.com/download/dotnet/10.0)
-- Optional: Visual Studio 2022 (17.14 or later) or 2026 with the **WinUI application development**
-  workload. You only need this to work in the designer or debugger.
+- [.NET 11 SDK](https://dotnet.microsoft.com/download/dotnet/11.0) (the repo's `global.json` asks for 11.0.100 or a later 11.0 feature band)
+- Optional: Visual Studio 2026 with the **WinUI application development** workload
+  (Visual Studio 2022 can't build .NET 11 projects). You only need it for the designer or debugger.
 
 ## Build and run
 
@@ -158,7 +158,7 @@ dotnet run --project src\Wirelens.Cli -- --decrypt --system-proxy --media videos
 ## Project layout
 
 ```
-src/Wirelens.Core   Proxy engine (cross-platform .NET 10, no dependencies)
+src/Wirelens.Core   Proxy engine (cross-platform .NET 11, no dependencies)
   ProxyServer.cs         listener, HTTP/1.1 forwarding, CONNECT tunnels, TLS interception
   Http1.cs               message parsing and body relaying (Content-Length, chunked, until-close)
   CertificateAuthority   per-user root CA and on-the-fly host certificates
