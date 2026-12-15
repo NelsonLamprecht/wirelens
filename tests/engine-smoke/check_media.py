@@ -49,8 +49,11 @@ for f in files:
     if not {"video", "audio"} <= kinds:
         bad(f"{os.path.basename(f)}: streams {sorted(kinds)}, need video+audio")
     dec = subprocess.run(["ffmpeg", "-v", "error", "-i", f, "-f", "null", "-"], capture_output=True, text=True)
-    if dec.stderr.strip() or dec.returncode != 0:
-        bad(f"{os.path.basename(f)}: ffmpeg decode errors: {dec.stderr.strip()[:300]}")
+    # ffmpeg 8.0 prints this once for every Opus track in WebM, even in files it has just encoded itself,
+    # and still decodes every packet. Real damage produces other messages as well.
+    errors = [l for l in dec.stderr.splitlines() if l.strip() and not l.endswith("Error parsing Opus packet header.")]
+    if errors or dec.returncode != 0:
+        bad(f"{os.path.basename(f)}: ffmpeg decode errors: {' '.join(errors)[:300]}")
     print(f"  {os.path.basename(f)}: {d:.2f}s streams={sorted(kinds)}")
 
 durs.sort()
