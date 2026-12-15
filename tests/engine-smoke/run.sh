@@ -18,6 +18,9 @@ CA_NAME=wirelens-engine-smoke-ca
 unset HTTPS_PROXY HTTP_PROXY https_proxy http_proxy ALL_PROXY all_proxy NO_PROXY no_proxy \
       SSL_CERT_FILE SSL_CERT_DIR CURL_CA_BUNDLE REQUESTS_CA_BUNDLE
 
+# media_server.py imports sabr.py; don't leave a __pycache__ folder in the repo.
+export PYTHONDONTWRITEBYTECODE=1
+
 rm -rf "$OUT_DIR"; mkdir -p "$OUT_DIR"
 WORK=$(mktemp -d "${RUNNER_TEMP:-${TMPDIR:-/tmp}}/wirelens-smoke.XXXXXX")
 WWW=$WORK/www; SAVED=$WORK/saved; PKI=$WORK/pki; PUB=$WORK/publish
@@ -193,8 +196,8 @@ end=$((SECONDS+120)); while kill -0 "$CLI_PID" 2>/dev/null && [ $SECONDS -lt $en
 if kill -0 "$CLI_PID" 2>/dev/null; then fail "media: wirelens did not exit within 120 s after SIGINT"
 else pass "media: wirelens exited after SIGINT"; fi
 
-if python3 "$HERE/check_media.py" "$SAVED" "$OUT_DIR/wirelens.log" 6 2 14 20 20 8 20 20; then
-  pass "media: 6 saved files, 2 skipped as protected, durations/streams/decode all OK"
+if python3 "$HERE/check_media.py" "$SAVED" "$OUT_DIR/wirelens.log" 8 3 2 14 20 20 8 20 20 20 16; then
+  pass "media: 8 saved files, 3 skipped as protected, 2 as unsupported, durations/streams/sync/decode all OK"
 else fail "media: output verification failed"; fi
 
 echo

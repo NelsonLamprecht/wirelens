@@ -34,8 +34,9 @@ Switch to the **Media** tab to see video and audio that passed through the proxy
 grouped into one entry per video.
 
 - **Formats:** HLS (`.m3u8`, TS or fMP4 segments, byte-range playlists, live playlists), MPEG-DASH
-  (`.mpd`, using SegmentTemplate with a timeline or numbered segments, or SegmentList), and plain
-  media files (MP4, WebM, MP3…) including ones downloaded in byte ranges.
+  (`.mpd`, using SegmentTemplate with a timeline or numbered segments, or SegmentList), SABR
+  (YouTube's own protocol), and plain media files (MP4, WebM, MP3…) including ones downloaded in byte
+  ranges.
 - **Each entry shows** a thumbnail, the page it came from, each quality level, and how much was
   captured.
 - **Preview** plays what was captured inside the app. **Save video** rebuilds it and saves one MP4
@@ -71,8 +72,17 @@ saved, but video and audio may come out as two files, and there are no thumbnail
 
 - Live DASH streams and multi-period DASH (for example, streams with server-inserted ads) aren't
   supported yet. Only the first period is tracked.
-- Some sites deliver video in their own formats instead of HLS or DASH. YouTube, for example, may
-  show up as many small fragments rather than one video.
+- **YouTube (SABR):**
+  - Start capturing before you open the video. YouTube describes each video only once, when it starts
+    loading; if wirelens missed that, it asks you to reload the page.
+  - Pick a fixed quality in the player. On *Auto*, quality changes split the video across several
+    tracks, and a saved file contains only one of them.
+  - Videos are named by their YouTube id, because the stream doesn't contain the title. Ads can appear
+    as entries of their own.
+  - Live streams aren't supported.
+  - YouTube doesn't document SABR and can change it at any time.
+- Some other sites deliver video in their own formats too, which may show up as many small fragments
+  rather than one video, or not at all.
 
 ## Requirements
 
@@ -173,8 +183,8 @@ src/Wirelens.Core   Proxy engine (cross-platform .NET 11, no dependencies)
   WindowsProcessLookup   map a connection to the process that opened it
   BodyFormatter          decompression, charset handling, JSON pretty-printing, hex dump
   ResponseTap            hook that streams selected response bodies to a consumer
-  Media/                 video capture: HLS and DASH parsers, segment/range tracks, MediaLibrary
-                         (grouping, coverage, protection detection), ffmpeg export
+  Media/                 video capture: HLS, DASH and SABR/UMP parsers, segment/range tracks,
+                         MediaLibrary (grouping, coverage, protection detection), ffmpeg export
 src/Wirelens.App    WinUI 3 desktop app (unpackaged, Mica, Fluent controls)
 src/Wirelens.Cli    Console version of the same engine
 ```
@@ -206,3 +216,7 @@ containing parts covered by the terms of the Microsoft Software License Terms, t
 this program grant you additional permission to convey the resulting work. wirelens's published
 builds include Windows App SDK components for this reason. ffmpeg is not included; if you use it,
 it stays under its own license.
+
+The SABR support is based on the protocol work in
+[PipePipeExtractor](https://github.com/InfinityLoop1308/PipePipeExtractor) (GPL-3.0) and
+[googlevideo](https://github.com/LuanRT/googlevideo) (MIT, Copyright (c) 2024 LuanRT).

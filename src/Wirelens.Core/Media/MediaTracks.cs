@@ -268,6 +268,9 @@ internal sealed class SegmentListTrack : MediaTrack
     private SegmentRef? _init;
     private PieceSlice? _initCaptured;
 
+    /// <summary>Length of the whole track, if the format declares it but no bitrate (SABR); otherwise 0.</summary>
+    public long DurationMs { get; init; }
+
     public bool HasSegmentList => _segments.Count > 0;
     public override int CapturedCount => _captured.Count;
     public override int? TotalCount => _segments.Count;
