@@ -172,6 +172,17 @@ src/Wirelens.App    WinUI 3 desktop app (unpackaged, Mica, Fluent controls)
 src/Wirelens.Cli    Console version of the same engine
 ```
 
+## Contributing
+
+- **Code style is enforced by the build.** `.editorconfig` makes missing braces, a statement on the
+  same line as its `if`/`for`/`while`, and formatting differences build errors, and the built-in
+  .NET analyzers run at the *Recommended* level with findings as errors. Run `dotnet format` to fix
+  most style errors automatically.
+- **Engine tests:** `tests/engine-smoke/run.sh` (Linux or WSL, with ffmpeg, python3, openssl and
+  curl) runs real HTTP, HTTPS and video traffic through the proxy. CI runs it on every pull request,
+  alongside the Windows build and app smoke test.
+- Report security problems privately; see [SECURITY.md](SECURITY.md).
+
 ## License
 
 Copyright (C) 2026 Nelson Lamprecht
