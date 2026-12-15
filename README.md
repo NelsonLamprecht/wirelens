@@ -2,7 +2,7 @@
 
 [![Build](https://github.com/NelsonLamprecht/wirelens/actions/workflows/build.yml/badge.svg)](https://github.com/NelsonLamprecht/wirelens/actions/workflows/build.yml)
 
-A small Fiddler-style traffic viewer for Windows, built with C#, .NET 11 and WinUI 3. It can also
+A small proxy-based network monitor for Windows, built with C#, .NET 11 and WinUI 3. It can also
 capture streaming video as it plays, so you can review and save it.
 
 wirelens sets itself as the Windows system proxy and lists every HTTP(S) request your PC makes.
