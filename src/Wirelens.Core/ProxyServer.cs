@@ -63,7 +63,10 @@ public sealed class ProxyServer : IDisposable
 
     public void Start()
     {
-        if (_listener is not null) return;
+        if (_listener is not null)
+        {
+            return;
+        }
 
         SocketException? lastError = null;
         for (int port = _options.Port; port < _options.Port + 20; port++)
@@ -82,7 +85,9 @@ public sealed class ProxyServer : IDisposable
             }
         }
         if (_listener is null)
+        {
             throw new InvalidOperationException($"No free port between {_options.Port} and {_options.Port + 19}.", lastError);
+        }
 
         _ = AcceptLoopAsync(_listener);
     }
@@ -93,7 +98,10 @@ public sealed class ProxyServer : IDisposable
     /// </summary>
     public void CloseAllConnections()
     {
-        foreach (var connection in _connections.Values) connection.Abort();
+        foreach (var connection in _connections.Values)
+        {
+            connection.Abort();
+        }
     }
 
     public void Dispose()
@@ -113,9 +121,18 @@ public sealed class ProxyServer : IDisposable
             {
                 socket = await listener.AcceptSocketAsync(_shutdown.Token).ConfigureAwait(false);
             }
-            catch (OperationCanceledException) { break; }
-            catch (ObjectDisposedException) { break; }
-            catch (SocketException) { continue; }
+            catch (OperationCanceledException)
+            {
+                break;
+            }
+            catch (ObjectDisposedException)
+            {
+                break;
+            }
+            catch (SocketException)
+            {
+                continue;
+            }
 
             _ = Task.Run(() => HandleClientAsync(socket));
         }
@@ -129,7 +146,11 @@ public sealed class ProxyServer : IDisposable
 
         public void Abort()
         {
-            try { _cts.Cancel(); } catch (ObjectDisposedException) { }
+            try
+            {
+                _cts.Cancel();
+            }
+            catch (ObjectDisposedException) { }
             Socket.Dispose();
         }
 
@@ -189,7 +210,11 @@ public sealed class ProxyServer : IDisposable
         }
         catch (Exception ex)
         {
-            try { InternalError?.Invoke(ex); } catch (Exception) { }
+            try
+            {
+                InternalError?.Invoke(ex);
+            }
+            catch (Exception) { }
         }
         finally
         {
@@ -200,7 +225,11 @@ public sealed class ProxyServer : IDisposable
 
     private string? LookupClientProcess(Socket socket)
     {
-        if (!OperatingSystem.IsWindows() || socket.RemoteEndPoint is not IPEndPoint remote) return null;
+        if (!OperatingSystem.IsWindows() || socket.RemoteEndPoint is not IPEndPoint remote)
+        {
+            return null;
+        }
+
         bool ipv6 = remote.AddressFamily == AddressFamily.InterNetworkV6 && !remote.Address.IsIPv4MappedToIPv6;
         return WindowsProcessLookup.Describe(remote.Port, Port, ipv6);
     }
@@ -223,7 +252,10 @@ public sealed class ProxyServer : IDisposable
                 await TrySendSimpleResponseAsync(ctx.ClientStream, 400, "Bad Request", ex.Message, ctx.Token).ConfigureAwait(false);
                 return;
             }
-            if (head is null) return;
+            if (head is null)
+            {
+                return;
+            }
 
             if (!ctx.IsDecryptedTls && string.Equals(head.Method, "CONNECT", StringComparison.OrdinalIgnoreCase))
             {
@@ -232,7 +264,9 @@ public sealed class ProxyServer : IDisposable
             }
 
             if (!await HandleRequestAsync(ctx, head).ConfigureAwait(false))
+            {
                 return;
+            }
         }
     }
 
@@ -251,7 +285,9 @@ public sealed class ProxyServer : IDisposable
             port = ctx.TunnelPort;
             pathAndQuery = head.Target;
             if (TryParseAbsoluteTarget(head.Target, out _, out _, out _, out var absPath))
+            {
                 pathAndQuery = absPath;
+            }
         }
         else if (TryParseAbsoluteTarget(head.Target, out scheme, out host, out port, out pathAndQuery))
         {
@@ -287,9 +323,20 @@ public sealed class ProxyServer : IDisposable
         headers.Remove("Proxy-Connection");
         headers.Remove("Proxy-Authorization");
         bool expectContinue = headers.HasToken("Expect", "100-continue");
-        if (expectContinue) headers.Remove("Expect");
-        if (_options.RemoveUnsupportedAcceptEncodings) StripUnsupportedEncodings(headers);
-        if (!headers.Contains("Host")) headers.Add("Host", authority);
+        if (expectContinue)
+        {
+            headers.Remove("Expect");
+        }
+
+        if (_options.RemoveUnsupportedAcceptEncodings)
+        {
+            StripUnsupportedEncodings(headers);
+        }
+
+        if (!headers.Contains("Host"))
+        {
+            headers.Add("Host", authority);
+        }
 
         var session = new Session
         {
@@ -371,7 +418,11 @@ public sealed class ProxyServer : IDisposable
         if (response is null)
         {
             DropUpstream(ctx);
-            if (ctx.Token.IsCancellationRequested) throw new OperationCanceledException(ctx.Token);
+            if (ctx.Token.IsCancellationRequested)
+            {
+                throw new OperationCanceledException(ctx.Token);
+            }
+
             var message = error switch
             {
                 null => $"{authority} closed the connection without sending a response.",
@@ -431,18 +482,33 @@ public sealed class ProxyServer : IDisposable
         Complete(session);
 
         bool serverWantsClose = responseKind == BodyKind.UntilClose || Http1.WantsClose(response.Version, response.Headers);
-        if (serverWantsClose) DropUpstream(ctx);
+        if (serverWantsClose)
+        {
+            DropUpstream(ctx);
+        }
+
         return !clientWantsClose && !serverWantsClose;
     }
 
     private IResponseSink? OpenTapSink(Session session)
     {
         var tap = ResponseTap;
-        if (tap is null) return null;
-        try { return tap.OpenSink(session); }
+        if (tap is null)
+        {
+            return null;
+        }
+
+        try
+        {
+            return tap.OpenSink(session);
+        }
         catch (Exception ex)
         {
-            try { InternalError?.Invoke(ex); } catch (Exception) { }
+            try
+            {
+                InternalError?.Invoke(ex);
+            }
+            catch (Exception) { }
             return null;
         }
     }
@@ -452,13 +518,20 @@ public sealed class ProxyServer : IDisposable
         while (true)
         {
             var head = await Http1.ReadResponseHeadAsync(upstream.Reader, ctx.Token).ConfigureAwait(false);
-            if (head is null) return null;
+            if (head is null)
+            {
+                return null;
+            }
+
             if (head.StatusCode is >= 100 and < 200 && head.StatusCode != 101)
             {
                 // Interim response (e.g. 103 Early Hints): forward it and keep waiting.
                 if (head.StatusCode != 100)
+                {
                     await ctx.ClientStream.WriteAsync(
                         Http1.SerializeResponseHead(head.Version, head.StatusCode, head.ReasonPhrase, head.Headers), ctx.Token).ConfigureAwait(false);
+                }
+
                 continue;
             }
             return head;
@@ -467,7 +540,11 @@ public sealed class ProxyServer : IDisposable
 
     private static async Task WriteCapturedBodyAsync(Stream output, BodyKind kind, byte[] body, CancellationToken ct)
     {
-        if (kind == BodyKind.None) return;
+        if (kind == BodyKind.None)
+        {
+            return;
+        }
+
         if (kind == BodyKind.Chunked)
         {
             if (body.Length > 0)
@@ -591,7 +668,11 @@ public sealed class ProxyServer : IDisposable
         {
             await ctx.ClientStream.WriteAsync("HTTP/1.1 200 Connection Established\r\n\r\n"u8.ToArray(), ctx.Token).ConfigureAwait(false);
             int first = await ctx.ClientReader.PeekByteAsync(ctx.Token).ConfigureAwait(false);
-            if (first == -1) return;
+            if (first == -1)
+            {
+                return;
+            }
+
             if (first == 0x16) // TLS handshake record
             {
                 await InterceptTlsAsync(ctx, NewTunnelSession, ca!, host, port).ConfigureAwait(false);
@@ -609,15 +690,25 @@ public sealed class ProxyServer : IDisposable
         }
         catch (Exception ex) when (IsConnectionError(ex) && !ctx.Token.IsCancellationRequested)
         {
-            if (!decrypt) await FailWithGatewayErrorAsync(ctx, session, DescribeConnectError(authority, ex)).ConfigureAwait(false);
-            else Fail(session, DescribeConnectError(authority, ex));
+            if (!decrypt)
+            {
+                await FailWithGatewayErrorAsync(ctx, session, DescribeConnectError(authority, ex)).ConfigureAwait(false);
+            }
+            else
+            {
+                Fail(session, DescribeConnectError(authority, ex));
+            }
+
             return;
         }
 
         using (upstream)
         {
             if (!decrypt)
+            {
                 await ctx.ClientStream.WriteAsync("HTTP/1.1 200 Connection Established\r\n\r\n"u8.ToArray(), ctx.Token).ConfigureAwait(false);
+            }
+
             session.StatusCode = 200;
             session.ReasonPhrase = "Connection Established";
             session.ResponseVersion = "HTTP/1.1";
@@ -689,7 +780,10 @@ public sealed class ProxyServer : IDisposable
         await Task.WhenAny(up, down).ConfigureAwait(false);
         cts.Cancel();
         serverStream.Dispose();
-        try { await Task.WhenAll(up, down).ConfigureAwait(false); }
+        try
+        {
+            await Task.WhenAll(up, down).ConfigureAwait(false);
+        }
         catch (Exception ex) when (IsConnectionError(ex)) { }
     }
 
@@ -699,7 +793,11 @@ public sealed class ProxyServer : IDisposable
         while (true)
         {
             int n = await from.ReadAsync(buffer, ct).ConfigureAwait(false);
-            if (n == 0) return;
+            if (n == 0)
+            {
+                return;
+            }
+
             await to.WriteAsync(buffer.AsMemory(0, n), ct).ConfigureAwait(false);
             count(n);
         }
@@ -795,10 +893,17 @@ public sealed class ProxyServer : IDisposable
 
     private static void SafeInvoke(Action<Session>? handler, Session session)
     {
-        if (handler is null) return;
+        if (handler is null)
+        {
+            return;
+        }
+
         foreach (Action<Session> h in handler.GetInvocationList())
         {
-            try { h(session); }
+            try
+            {
+                h(session);
+            }
             catch (Exception) { /* a faulty subscriber must not break proxying */ }
         }
     }
@@ -814,24 +919,49 @@ public sealed class ProxyServer : IDisposable
         scheme = host = pathAndQuery = "";
         port = 0;
         int sep = target.IndexOf("://", StringComparison.Ordinal);
-        if (sep <= 0) return false;
+        if (sep <= 0)
+        {
+            return false;
+        }
+
         scheme = target[..sep].ToLowerInvariant();
-        if (scheme is not ("http" or "https" or "ws" or "wss")) return false;
+        if (scheme is not ("http" or "https" or "ws" or "wss"))
+        {
+            return false;
+        }
 
         int authStart = sep + 3;
         int pathStart = target.IndexOfAny(['/', '?', '#'], authStart);
         string authority = pathStart < 0 ? target[authStart..] : target[authStart..pathStart];
         pathAndQuery = pathStart < 0 ? "/" : target[pathStart..];
-        if (pathAndQuery.StartsWith('?')) pathAndQuery = "/" + pathAndQuery;
+        if (pathAndQuery.StartsWith('?'))
+        {
+            pathAndQuery = "/" + pathAndQuery;
+        }
+
         int hash = pathAndQuery.IndexOf('#');
-        if (hash >= 0) pathAndQuery = pathAndQuery[..hash];
+        if (hash >= 0)
+        {
+            pathAndQuery = pathAndQuery[..hash];
+        }
 
         int at = authority.LastIndexOf('@'); // strip userinfo
-        if (at >= 0) authority = authority[(at + 1)..];
+        if (at >= 0)
+        {
+            authority = authority[(at + 1)..];
+        }
 
         int defaultPort = scheme is "https" or "wss" ? 443 : 80;
-        if (scheme == "ws") scheme = "http";
-        if (scheme == "wss") scheme = "https";
+        if (scheme == "ws")
+        {
+            scheme = "http";
+        }
+
+        if (scheme == "wss")
+        {
+            scheme = "https";
+        }
+
         return TryParseAuthority(authority, defaultPort, out host, out port);
     }
 
@@ -839,17 +969,28 @@ public sealed class ProxyServer : IDisposable
     {
         host = "";
         port = defaultPort;
-        if (string.IsNullOrEmpty(authority)) return false;
+        if (string.IsNullOrEmpty(authority))
+        {
+            return false;
+        }
 
         string portText = "";
         if (authority.StartsWith('['))
         {
             int close = authority.IndexOf(']');
-            if (close < 0) return false;
+            if (close < 0)
+            {
+                return false;
+            }
+
             host = authority[1..close];
             if (close + 1 < authority.Length)
             {
-                if (authority[close + 1] != ':') return false;
+                if (authority[close + 1] != ':')
+                {
+                    return false;
+                }
+
                 portText = authority[(close + 2)..];
             }
         }
@@ -869,7 +1010,10 @@ public sealed class ProxyServer : IDisposable
 
         if (portText.Length > 0 &&
             (!int.TryParse(portText, NumberStyles.None, CultureInfo.InvariantCulture, out port) || port is <= 0 or > 65535))
+        {
             return false;
+        }
+
         return host.Length > 0;
     }
 
@@ -884,7 +1028,11 @@ public sealed class ProxyServer : IDisposable
     private static void StripUnsupportedEncodings(HeaderList headers)
     {
         var value = headers.Get("Accept-Encoding");
-        if (value is null) return;
+        if (value is null)
+        {
+            return;
+        }
+
         var kept = value.Split(',', StringSplitOptions.RemoveEmptyEntries | StringSplitOptions.TrimEntries)
             .Where(token =>
             {
@@ -893,7 +1041,13 @@ public sealed class ProxyServer : IDisposable
                 return !s_unsupportedEncodings.Contains(name, StringComparer.OrdinalIgnoreCase);
             })
             .ToArray();
-        if (kept.Length == 0) headers.Remove("Accept-Encoding");
-        else headers.Set("Accept-Encoding", string.Join(", ", kept));
+        if (kept.Length == 0)
+        {
+            headers.Remove("Accept-Encoding");
+        }
+        else
+        {
+            headers.Set("Accept-Encoding", string.Join(", ", kept));
+        }
     }
 }

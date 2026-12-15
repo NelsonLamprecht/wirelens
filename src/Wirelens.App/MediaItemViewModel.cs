@@ -61,7 +61,10 @@ public sealed class MediaItemViewModel : INotifyPropertyChanged
         {
             var bitmap = new BitmapImage();
             using (var stream = new MemoryStream(await File.ReadAllBytesAsync(path)))
+            {
                 await bitmap.SetSourceAsync(stream.AsRandomAccessStream());
+            }
+
             Thumbnail = bitmap;
             PropertyChanged?.Invoke(this, new PropertyChangedEventArgs(nameof(Thumbnail)));
         }

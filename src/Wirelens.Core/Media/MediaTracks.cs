@@ -39,7 +39,12 @@ internal sealed class CapturedPiece
 
     public void Delete()
     {
-        try { File.Delete(FilePath); } catch (IOException) { } catch (UnauthorizedAccessException) { }
+        try
+        {
+            File.Delete(FilePath);
+        }
+        catch (IOException) { }
+        catch (UnauthorizedAccessException) { }
     }
 }
 
@@ -51,15 +56,25 @@ internal sealed record PieceSlice(CapturedPiece Piece, long Offset, long Length)
         using var input = Piece.OpenRead();
         if (Offset > 0)
         {
-            if (input.CanSeek) input.Seek(Offset, SeekOrigin.Begin);
-            else Skip(input, Offset);
+            if (input.CanSeek)
+            {
+                input.Seek(Offset, SeekOrigin.Begin);
+            }
+            else
+            {
+                Skip(input, Offset);
+            }
         }
         var buffer = new byte[81920];
         long remaining = Length;
         while (remaining > 0)
         {
             int n = input.Read(buffer, 0, (int)Math.Min(buffer.Length, remaining));
-            if (n == 0) break;
+            if (n == 0)
+            {
+                break;
+            }
+
             output.Write(buffer, 0, n);
             remaining -= n;
         }
@@ -71,7 +86,11 @@ internal sealed record PieceSlice(CapturedPiece Piece, long Offset, long Length)
         while (count > 0)
         {
             int n = s.Read(buffer, 0, (int)Math.Min(buffer.Length, count));
-            if (n == 0) return;
+            if (n == 0)
+            {
+                return;
+            }
+
             count -= n;
         }
     }
@@ -126,14 +145,33 @@ internal abstract class MediaTrack
         {
             var parts = new List<string>();
             if (Kind == MediaTrackKind.Audio)
+            {
                 parts.Add(Name ?? Language ?? "Audio");
+            }
             else if (Width > 0 && Height > 0)
+            {
                 parts.Add($"{Width}×{Height}");
+            }
             else if (Name is not null)
+            {
                 parts.Add(Name);
-            if (Bandwidth > 0) parts.Add(FormatBitrate(Bandwidth));
-            if (Codecs is not null) parts.Add(Codecs.Split(',')[0].Split('.')[0]);
-            if (parts.Count == 0) parts.Add(Kind == MediaTrackKind.Muxed ? "Stream" : Kind.ToString());
+            }
+
+            if (Bandwidth > 0)
+            {
+                parts.Add(FormatBitrate(Bandwidth));
+            }
+
+            if (Codecs is not null)
+            {
+                parts.Add(Codecs.Split(',')[0].Split('.')[0]);
+            }
+
+            if (parts.Count == 0)
+            {
+                parts.Add(Kind == MediaTrackKind.Muxed ? "Stream" : Kind.ToString());
+            }
+
             return string.Join(" · ", parts);
         }
     }
@@ -169,11 +207,19 @@ internal sealed class SegmentListTrack : MediaTrack
         foreach (var segment in segments)
         {
             var key = KeyOf(segment);
-            if (_indexByKey.ContainsKey(key)) continue;
+            if (_indexByKey.ContainsKey(key))
+            {
+                continue;
+            }
+
             int index = _segments.Count;
             _segments.Add(segment);
             _indexByKey[key] = index;
-            if (!_indexesByUrl.TryGetValue(segment.Url, out var list)) _indexesByUrl[segment.Url] = list = new();
+            if (!_indexesByUrl.TryGetValue(segment.Url, out var list))
+            {
+                _indexesByUrl[segment.Url] = list = new();
+            }
+
             list.Add(index);
         }
     }
@@ -182,7 +228,11 @@ internal sealed class SegmentListTrack : MediaTrack
 
     public override PieceMatch TryAccept(CapturedPiece piece)
     {
-        if (!piece.Complete) return PieceMatch.None;
+        if (!piece.Complete)
+        {
+            return PieceMatch.None;
+        }
+
         bool matched = false, added = false;
 
         // Keep the first copy of each segment; players re-fetch segments after seeking or rebuffering.
@@ -200,14 +250,29 @@ internal sealed class SegmentListTrack : MediaTrack
         {
             foreach (int index in indexes)
             {
-                if (Slice(_segments[index], piece) is not { } slice) continue;
+                if (Slice(_segments[index], piece) is not { } slice)
+                {
+                    continue;
+                }
+
                 matched = true;
-                if (_captured.TryAdd(index, slice)) added = true;
+                if (_captured.TryAdd(index, slice))
+                {
+                    added = true;
+                }
             }
         }
 
-        if (!matched) return PieceMatch.None;
-        if (!added) return PieceMatch.Duplicate;
+        if (!matched)
+        {
+            return PieceMatch.None;
+        }
+
+        if (!added)
+        {
+            return PieceMatch.Duplicate;
+        }
+
         _pieces.Add(piece);
         return PieceMatch.Accepted;
     }
@@ -216,25 +281,44 @@ internal sealed class SegmentListTrack : MediaTrack
     private static PieceSlice? Slice(SegmentRef segment, CapturedPiece piece)
     {
         if (segment.Offset is not { } offset || segment.Length is not { } length)
+        {
             return piece.IsWholeResource ? new PieceSlice(piece, 0, piece.Length) : null;
+        }
+
         if (piece.Start <= offset && piece.End >= offset + length)
+        {
             return new PieceSlice(piece, offset - piece.Start, length);
+        }
+
         return null;
     }
 
     public override TrackPlan Plan(int maxSegments = int.MaxValue)
     {
         var slices = new List<PieceSlice>();
-        if (_initCaptured is not null) slices.Add(_initCaptured);
+        if (_initCaptured is not null)
+        {
+            slices.Add(_initCaptured);
+        }
         else if (_init is not null)
+        {
             return new TrackPlan(Container, [], _segments.Count, _segments.Count,
                 "The stream's initialization segment wasn't captured, so it can't be rebuilt. Reload the page and play it again.");
+        }
 
         int written = 0, missing = 0, first = -1, last = -1;
         for (int i = 0; i < _segments.Count; i++)
         {
-            if (!_captured.ContainsKey(i)) continue;
-            if (first < 0) first = i;
+            if (!_captured.ContainsKey(i))
+            {
+                continue;
+            }
+
+            if (first < 0)
+            {
+                first = i;
+            }
+
             last = i;
         }
         for (int i = Math.Max(first, 0); i <= last && written < maxSegments; i++)
@@ -274,9 +358,21 @@ internal sealed class RangeFileTrack : MediaTrack
 
     public override PieceMatch TryAccept(CapturedPiece piece)
     {
-        if (piece.Url != Url || piece.Length == 0) return PieceMatch.None;
-        if (piece.TotalLength is { } total) TotalLength = total;
-        if (Intervals().Any(i => i.Start <= piece.Start && i.End >= piece.End)) return PieceMatch.Duplicate;
+        if (piece.Url != Url || piece.Length == 0)
+        {
+            return PieceMatch.None;
+        }
+
+        if (piece.TotalLength is { } total)
+        {
+            TotalLength = total;
+        }
+
+        if (Intervals().Any(i => i.Start <= piece.Start && i.End >= piece.End))
+        {
+            return PieceMatch.Duplicate;
+        }
+
         _pieces.Add(piece);
         return PieceMatch.Accepted;
     }
@@ -287,9 +383,13 @@ internal sealed class RangeFileTrack : MediaTrack
         foreach (var p in _pieces.OrderBy(p => p.Start))
         {
             if (merged.Count > 0 && p.Start <= merged[^1].End)
+            {
                 merged[^1] = (merged[^1].Start, Math.Max(merged[^1].End, p.End));
+            }
             else
+            {
                 merged.Add((p.Start, p.End));
+            }
         }
         return merged;
     }
@@ -311,7 +411,11 @@ internal sealed class RangeFileTrack : MediaTrack
         while (position < limit)
         {
             var piece = _pieces.Where(p => p.Start <= position && p.End > position).MaxBy(p => p.End);
-            if (piece is null) break;
+            if (piece is null)
+            {
+                break;
+            }
+
             long length = Math.Min(piece.End, limit) - position;
             slices.Add(new PieceSlice(piece, position - piece.Start, length));
             position += length;

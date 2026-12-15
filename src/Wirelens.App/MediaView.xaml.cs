@@ -56,7 +56,10 @@ public sealed partial class MediaView : UserControl
         _timer.Tick += (_, _) =>
         {
             CacheText.Text = $"Cache: {BodyFormatter.FormatSize(library.CacheBytes)} of {BodyFormatter.FormatSize(library.MaxCacheBytes)}";
-            if (_detailsDirty) ShowDetails();
+            if (_detailsDirty)
+            {
+                ShowDetails();
+            }
         };
         _timer.Start();
 
@@ -84,7 +87,11 @@ public sealed partial class MediaView : UserControl
         if (_byId.TryGetValue(info.Id, out var vm))
         {
             vm.Update(info);
-            if (vm == _selected) _detailsDirty = true;
+            if (vm == _selected)
+            {
+                _detailsDirty = true;
+            }
+
             return;
         }
 
@@ -141,7 +148,11 @@ public sealed partial class MediaView : UserControl
             SetTracks(AudioTrackBox, []);
             AudioTrackBox.Visibility = Visibility.Visible;
             PreviewButton.IsEnabled = SaveButton.IsEnabled = false;
-            if (Player.Source is null) PlayerHint.Text = "Pick a video on the left to preview or save it.";
+            if (Player.Source is null)
+            {
+                PlayerHint.Text = "Pick a video on the left to preview or save it.";
+            }
+
             return;
         }
 
@@ -150,16 +161,26 @@ public sealed partial class MediaView : UserControl
         DetailPage.Text = info.PageUrl is null ? "" : "Page: " + info.PageUrl;
 
         if (info.IsProtected)
+        {
             SetDetailBar(InfoBarSeverity.Error, "Protected video", info.ProtectionNote ?? "This video is protected and can't be saved.");
+        }
         else if (info.UnsupportedReason is not null)
+        {
             SetDetailBar(InfoBarSeverity.Warning, "Not supported", info.UnsupportedReason);
+        }
         else if (!info.CanExport)
+        {
             SetDetailBar(InfoBarSeverity.Informational, "Waiting for video data", "Play the video and its pieces will be captured as they stream.");
+        }
         else if (!info.IsLive && info.Coverage is < 0.999)
+        {
             SetDetailBar(InfoBarSeverity.Informational, info.Status,
                 "Only the parts that were played or buffered are captured. Play the rest of the video to fill the gaps, or save what's there.");
+        }
         else
+        {
             DetailBar.IsOpen = false;
+        }
 
         SetTracks(VideoTrackBox, info.Tracks.Where(t => t.Kind != MediaTrackKind.Audio).ToList());
         var audio = info.Tracks.Where(t => t.Kind == MediaTrackKind.Audio).ToList();
@@ -168,7 +189,9 @@ public sealed partial class MediaView : UserControl
 
         PreviewButton.IsEnabled = SaveButton.IsEnabled = info.CanExport && !_busy;
         if (Player.Source is null)
+        {
             PlayerHint.Text = info.CanExport ? "Click Preview to watch what was captured." : "";
+        }
     }
 
     private void SetDetailBar(InfoBarSeverity severity, string title, string message)
@@ -186,7 +209,9 @@ public sealed partial class MediaView : UserControl
         choices.AddRange(tracks.Select(t => new TrackChoice(t.Key, $"{t.Label} — {Coverage(t)}")));
 
         if (box.ItemsSource is List<TrackChoice> current && current.SequenceEqual(choices))
+        {
             return; // unchanged; don't disturb an open drop-down
+        }
 
         var selectedKey = (box.SelectedItem as TrackChoice)?.Key;
         box.ItemsSource = choices;
@@ -206,20 +231,34 @@ public sealed partial class MediaView : UserControl
 
     private async void Preview_Click(object sender, RoutedEventArgs e)
     {
-        if (_library is null || _settings is null || _selected is null) return;
+        if (_library is null || _settings is null || _selected is null)
+        {
+            return;
+        }
+
         int id = _selected.Id;
         StopPlayer();
         SetBusy(true, "Building a preview…");
         try
         {
             var result = await _library.CreatePreviewAsync(id, _settings.FfmpegPath, SelectedKey(VideoTrackBox), SelectedKey(AudioTrackBox));
-            if (_selected?.Id != id) return;
+            if (_selected?.Id != id)
+            {
+                return;
+            }
+
             if (result.Success && result.OutputPath is not null)
             {
                 Player.Source = MediaSource.CreateFromUri(new Uri(result.OutputPath));
                 PlayerHint.Text = "";
-                if (result.Message != "Saved.") ShowResult(InfoBarSeverity.Informational, "Preview", result.Message, null);
-                else ResultBar.IsOpen = false;
+                if (result.Message != "Saved.")
+                {
+                    ShowResult(InfoBarSeverity.Informational, "Preview", result.Message, null);
+                }
+                else
+                {
+                    ResultBar.IsOpen = false;
+                }
             }
             else
             {
@@ -234,7 +273,11 @@ public sealed partial class MediaView : UserControl
 
     private async void Save_Click(object sender, RoutedEventArgs e)
     {
-        if (_library is null || _settings is null || _selected is null) return;
+        if (_library is null || _settings is null || _selected is null)
+        {
+            return;
+        }
+
         int id = _selected.Id;
         SetBusy(true, "Saving…");
         try
@@ -263,7 +306,11 @@ public sealed partial class MediaView : UserControl
     {
         _busy = busy;
         Busy.IsActive = busy;
-        if (text is not null) PlayerHint.Text = text;
+        if (text is not null)
+        {
+            PlayerHint.Text = text;
+        }
+
         ShowDetails();
     }
 
@@ -280,7 +327,9 @@ public sealed partial class MediaView : UserControl
     private void ShowInFolder_Click(object sender, RoutedEventArgs e)
     {
         if (_lastSavedFile is not null && File.Exists(_lastSavedFile))
+        {
             Process.Start(new ProcessStartInfo("explorer.exe", $"/select,\"{_lastSavedFile}\"") { UseShellExecute = true });
+        }
     }
 
     private void StopPlayer()
@@ -294,7 +343,11 @@ public sealed partial class MediaView : UserControl
 
     private void CaptureMediaToggle_Click(object sender, RoutedEventArgs e)
     {
-        if (_library is null || _settings is null) return;
+        if (_library is null || _settings is null)
+        {
+            return;
+        }
+
         _library.Enabled = CaptureMediaToggle.IsChecked == true;
         _settings.CaptureMedia = _library.Enabled;
         _settings.Save();
@@ -308,7 +361,11 @@ public sealed partial class MediaView : UserControl
 
     private void OpenSaveFolder_Click(object sender, RoutedEventArgs e)
     {
-        if (_settings is null) return;
+        if (_settings is null)
+        {
+            return;
+        }
+
         try
         {
             Directory.CreateDirectory(_settings.SaveFolder);
@@ -322,7 +379,11 @@ public sealed partial class MediaView : UserControl
 
     private void ApplySettings_Click(object sender, RoutedEventArgs e)
     {
-        if (_library is null || _settings is null) return;
+        if (_library is null || _settings is null)
+        {
+            return;
+        }
+
         var ffmpeg = FfmpegBox.Text.Trim().Trim('"');
         _settings.FfmpegPath = ffmpeg.Length == 0 ? null : ffmpeg;
         var folder = SaveFolderBox.Text.Trim().Trim('"');
@@ -336,7 +397,11 @@ public sealed partial class MediaView : UserControl
 
     private void UpdateFfmpegStatus()
     {
-        if (_settings is null) return;
+        if (_settings is null)
+        {
+            return;
+        }
+
         var found = Ffmpeg.Locate(_settings.FfmpegPath);
         FfmpegStatus.Text = found is not null
             ? $"Using {found}"

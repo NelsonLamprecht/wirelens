@@ -33,7 +33,13 @@ public sealed class MediaLibrary : IResponseTap, IDisposable
         _cacheDir = cacheDirectory;
         _piecesDir = Path.Combine(cacheDirectory, "pieces");
         // The cache only lives for one run; remove anything a previous run left behind.
-        try { if (Directory.Exists(cacheDirectory)) Directory.Delete(cacheDirectory, recursive: true); }
+        try
+        {
+            if (Directory.Exists(cacheDirectory))
+            {
+                Directory.Delete(cacheDirectory, recursive: true);
+            }
+        }
         catch (IOException) { }
         catch (UnauthorizedAccessException) { }
         Directory.CreateDirectory(_piecesDir);
@@ -59,19 +65,29 @@ public sealed class MediaLibrary : IResponseTap, IDisposable
 
     public IReadOnlyList<MediaItemInfo> GetItems()
     {
-        lock (_lock) return _items.Select(Snapshot).ToList();
+        lock (_lock)
+        {
+            return _items.Select(Snapshot).ToList();
+        }
     }
 
     public MediaItemInfo? GetItem(int id)
     {
-        lock (_lock) return _items.FirstOrDefault(i => i.Id == id) is { } item ? Snapshot(item) : null;
+        lock (_lock)
+        {
+            return _items.FirstOrDefault(i => i.Id == id) is { } item ? Snapshot(item) : null;
+        }
     }
 
     // ================================================================ capture
 
     IResponseSink? IResponseTap.OpenSink(Session session)
     {
-        if (!Enabled || _disposed) return null;
+        if (!Enabled || _disposed)
+        {
+            return null;
+        }
+
         var role = MediaClassifier.Classify(session);
         switch (role)
         {
@@ -101,7 +117,10 @@ public sealed class MediaLibrary : IResponseTap, IDisposable
         long start = 0;
         long? total = null, expected = null;
         var encoding = session.ResponseHeaders.Get("Content-Encoding");
-        if (encoding is not null && encoding.Trim().Equals("identity", StringComparison.OrdinalIgnoreCase)) encoding = null;
+        if (encoding is not null && encoding.Trim().Equals("identity", StringComparison.OrdinalIgnoreCase))
+        {
+            encoding = null;
+        }
 
         if (session.StatusCode == 206 && ParseContentRange(session.ResponseHeaders.Get("Content-Range")) is { } range)
         {
@@ -132,13 +151,24 @@ public sealed class MediaLibrary : IResponseTap, IDisposable
     private static (long Start, long End, long? Total)? ParseContentRange(string? value)
     {
         // "bytes 0-1023/146515" or "bytes 0-1023/*"
-        if (value is null || !value.StartsWith("bytes ", StringComparison.OrdinalIgnoreCase)) return null;
+        if (value is null || !value.StartsWith("bytes ", StringComparison.OrdinalIgnoreCase))
+        {
+            return null;
+        }
+
         var spec = value[6..].Trim();
         int dash = spec.IndexOf('-'), slash = spec.IndexOf('/');
-        if (dash <= 0 || slash < dash) return null;
+        if (dash <= 0 || slash < dash)
+        {
+            return null;
+        }
+
         if (!long.TryParse(spec[..dash], NumberStyles.None, CultureInfo.InvariantCulture, out var s) ||
             !long.TryParse(spec[(dash + 1)..slash], NumberStyles.None, CultureInfo.InvariantCulture, out var e))
+        {
             return null;
+        }
+
         long? total = long.TryParse(spec[(slash + 1)..], NumberStyles.None, CultureInfo.InvariantCulture, out var t) ? t : null;
         return (s, e, total);
     }
@@ -155,14 +185,25 @@ public sealed class MediaLibrary : IResponseTap, IDisposable
 
         public void Write(ReadOnlySpan<byte> data)
         {
-            if (_tooBig) return;
-            if (_data.Length + data.Length > MaxManifestBytes) { _tooBig = true; return; }
+            if (_tooBig)
+            {
+                return;
+            }
+
+            if (_data.Length + data.Length > MaxManifestBytes)
+            {
+                _tooBig = true;
+                return;
+            }
             _data.Write(data);
         }
 
         public void Complete(bool success)
         {
-            if (success && !_tooBig) library.OnManifest(role, session, _data.ToArray());
+            if (success && !_tooBig)
+            {
+                library.OnManifest(role, session, _data.ToArray());
+            }
         }
     }
 
@@ -219,7 +260,11 @@ public sealed class MediaLibrary : IResponseTap, IDisposable
     private void OnManifest(MediaRole role, Session session, byte[] raw)
     {
         var decoded = BodyFormatter.Decode(raw, session.ResponseHeaders);
-        if (decoded.Error is not null) return;
+        if (decoded.Error is not null)
+        {
+            return;
+        }
+
         var text = Encoding.UTF8.GetString(decoded.Bytes);
         var url = MediaUrl.Normalize(session.Url);
         var page = PageOf(session);
@@ -227,7 +272,11 @@ public sealed class MediaLibrary : IResponseTap, IDisposable
         MediaItemInfo? changed = null;
         lock (_lock)
         {
-            if (_disposed) return;
+            if (_disposed)
+            {
+                return;
+            }
+
             try
             {
                 var item = role == MediaRole.HlsPlaylist ? HandleHls(url, text, page) : HandleDash(url, text, page);
@@ -239,7 +288,10 @@ public sealed class MediaLibrary : IResponseTap, IDisposable
                 // Not something we understand (or not really a manifest); ignore it.
             }
         }
-        if (changed is not null) RaiseChanged(changed);
+        if (changed is not null)
+        {
+            RaiseChanged(changed);
+        }
     }
 
     private ItemState HandleHls(string url, string text, string? page)
@@ -249,7 +301,10 @@ public sealed class MediaLibrary : IResponseTap, IDisposable
         if (playlist.IsMaster)
         {
             var item = GetOrCreate(url, MediaFormat.Hls, page);
-            if (playlist.EncryptionMethod is not null) MarkEncrypted(item, playlist.EncryptionMethod, playlist.KeyFormat);
+            if (playlist.EncryptionMethod is not null)
+            {
+                MarkEncrypted(item, playlist.EncryptionMethod, playlist.KeyFormat);
+            }
 
             var audioGroups = playlist.Renditions
                 .Where(r => r.Type.Equals("AUDIO", StringComparison.OrdinalIgnoreCase) && r.GroupId is not null)
@@ -257,7 +312,11 @@ public sealed class MediaLibrary : IResponseTap, IDisposable
 
             foreach (var variant in playlist.Variants)
             {
-                if (_hlsTracks.ContainsKey(variant.Url)) continue;
+                if (_hlsTracks.ContainsKey(variant.Url))
+                {
+                    continue;
+                }
+
                 var (width, height) = ParseResolution(variant.Resolution);
                 // Audio-only variants (some packagers list the audio rendition as a variant too) come first.
                 var kind = IsAudioOnly(variant.Codecs) ? MediaTrackKind.Audio
@@ -265,8 +324,12 @@ public sealed class MediaLibrary : IResponseTap, IDisposable
                     : MediaTrackKind.Muxed;
                 var track = new SegmentListTrack
                 {
-                    Key = variant.Url, Kind = kind, Bandwidth = variant.Bandwidth,
-                    Width = width, Height = height, Codecs = variant.Codecs,
+                    Key = variant.Url,
+                    Kind = kind,
+                    Bandwidth = variant.Bandwidth,
+                    Width = width,
+                    Height = height,
+                    Codecs = variant.Codecs,
                 };
                 item.Tracks.Add(track);
                 _hlsTracks[variant.Url] = (item, track);
@@ -274,10 +337,17 @@ public sealed class MediaLibrary : IResponseTap, IDisposable
 
             foreach (var rendition in playlist.Renditions.Where(r => r.Type.Equals("AUDIO", StringComparison.OrdinalIgnoreCase)))
             {
-                if (_hlsTracks.ContainsKey(rendition.Url)) continue;
+                if (_hlsTracks.ContainsKey(rendition.Url))
+                {
+                    continue;
+                }
+
                 var track = new SegmentListTrack
                 {
-                    Key = rendition.Url, Kind = MediaTrackKind.Audio, Name = rendition.Name, Language = rendition.Language,
+                    Key = rendition.Url,
+                    Kind = MediaTrackKind.Audio,
+                    Name = rendition.Name,
+                    Language = rendition.Language,
                 };
                 item.Tracks.Add(track);
                 _hlsTracks[rendition.Url] = (item, track);
@@ -296,12 +366,18 @@ public sealed class MediaLibrary : IResponseTap, IDisposable
 
         var (owner, mediaTrack) = entry;
         owner.PageUrl ??= page;
-        if (playlist.EncryptionMethod is not null) MarkEncrypted(owner, playlist.EncryptionMethod, playlist.KeyFormat);
+        if (playlist.EncryptionMethod is not null)
+        {
+            MarkEncrypted(owner, playlist.EncryptionMethod, playlist.KeyFormat);
+        }
+
         if (playlist.Segments.Count > 0)
         {
             mediaTrack.Container = playlist.Map is not null ? "mp4" : ContainerFromUrl(playlist.Segments[0].Url);
             if (mediaTrack.Kind == MediaTrackKind.Muxed && mediaTrack.Container is "aac" or "mp3")
+            {
                 mediaTrack.Kind = MediaTrackKind.Audio;
+            }
         }
         mediaTrack.UpdateSegments(playlist.Segments, playlist.Map);
         owner.IsLive = !playlist.Ended;
@@ -335,11 +411,20 @@ public sealed class MediaLibrary : IResponseTap, IDisposable
             if (rep.SingleFileUrl is not null)
             {
                 if (existing is null)
+                {
                     item.Tracks.Add(new RangeFileTrack
                     {
-                        Key = key, Url = rep.SingleFileUrl, Kind = rep.Kind, Bandwidth = rep.Bandwidth,
-                        Width = rep.Width, Height = rep.Height, Codecs = rep.Codecs, Language = rep.Language, Container = container,
+                        Key = key,
+                        Url = rep.SingleFileUrl,
+                        Kind = rep.Kind,
+                        Bandwidth = rep.Bandwidth,
+                        Width = rep.Width,
+                        Height = rep.Height,
+                        Codecs = rep.Codecs,
+                        Language = rep.Language,
+                        Container = container,
                     });
+                }
             }
             else if (rep.Segments is not null)
             {
@@ -348,8 +433,14 @@ public sealed class MediaLibrary : IResponseTap, IDisposable
                 {
                     track = new SegmentListTrack
                     {
-                        Key = key, Kind = rep.Kind, Bandwidth = rep.Bandwidth, Width = rep.Width, Height = rep.Height,
-                        Codecs = rep.Codecs, Language = rep.Language, Container = container,
+                        Key = key,
+                        Kind = rep.Kind,
+                        Bandwidth = rep.Bandwidth,
+                        Width = rep.Width,
+                        Height = rep.Height,
+                        Codecs = rep.Codecs,
+                        Language = rep.Language,
+                        Container = container,
                     };
                     item.Tracks.Add(track);
                 }
@@ -358,7 +449,10 @@ public sealed class MediaLibrary : IResponseTap, IDisposable
         }
 
         if (item.Tracks.Count == 0)
+        {
             item.Unsupported = "This DASH manifest uses a layout wirelens can't follow yet.";
+        }
+
         return item;
     }
 
@@ -380,7 +474,11 @@ public sealed class MediaLibrary : IResponseTap, IDisposable
                 foreach (var track in _items[i].Tracks)
                 {
                     var match = track.TryAccept(piece);
-                    if (match == PieceMatch.None) continue;
+                    if (match == PieceMatch.None)
+                    {
+                        continue;
+                    }
+
                     if (match == PieceMatch.Duplicate)
                     {
                         Discard(piece); // already have this data
@@ -403,7 +501,8 @@ public sealed class MediaLibrary : IResponseTap, IDisposable
                     bool audio = media.StartsWith("audio/", StringComparison.Ordinal) || ext is ".mp3" or ".m4a" or ".oga" or ".opus" or ".flac" or ".wav";
                     fileTrack = new RangeFileTrack
                     {
-                        Key = piece.Url, Url = piece.Url,
+                        Key = piece.Url,
+                        Url = piece.Url,
                         Kind = audio ? MediaTrackKind.Audio : MediaTrackKind.Muxed,
                         Container = ContainerFromUrlOrType(piece.Url, media),
                     };
@@ -425,7 +524,11 @@ public sealed class MediaLibrary : IResponseTap, IDisposable
 
             owner.PageUrl ??= piece.PageUrl;
             owner.LastUpdated = DateTimeOffset.Now;
-            if (ownerTrack?.InitSlice?.Piece == piece) CheckInitForEncryption(owner, ownerTrack.InitSlice);
+            if (ownerTrack?.InitSlice?.Piece == piece)
+            {
+                CheckInitForEncryption(owner, ownerTrack.InitSlice);
+            }
+
             MaybeScheduleThumbnail(owner);
             changed = Snapshot(owner);
         }
@@ -453,7 +556,11 @@ public sealed class MediaLibrary : IResponseTap, IDisposable
 
     private static void MarkEncrypted(ItemState item, string method, string? keyFormat)
     {
-        if (item.IsProtected) return;
+        if (item.IsProtected)
+        {
+            return;
+        }
+
         item.IsProtected = true;
         var how = keyFormat is null ? method : $"{method}, {keyFormat}";
         item.ProtectionNote = $"This stream is encrypted ({how}), so it can't be saved. wirelens doesn't decrypt protected video.";
@@ -462,7 +569,11 @@ public sealed class MediaLibrary : IResponseTap, IDisposable
     /// <summary>Common Encryption marks protected fMP4 tracks with encv/enca sample entries and pssh boxes.</summary>
     private static void CheckInitForEncryption(ItemState item, PieceSlice init)
     {
-        if (item.IsProtected || init.Length > 4 * 1024 * 1024) return;
+        if (item.IsProtected || init.Length > 4 * 1024 * 1024)
+        {
+            return;
+        }
+
         try
         {
             using var ms = new MemoryStream();
@@ -519,8 +630,15 @@ public sealed class MediaLibrary : IResponseTap, IDisposable
         bool canExport = !item.IsProtected && item.Unsupported is null && main is not null;
 
         var summary = new List<string> { item.Format switch { MediaFormat.Hls => "HLS", MediaFormat.Dash => "DASH", _ => item.Tracks.FirstOrDefault()?.Container.ToUpperInvariant() ?? "File" } };
-        if (main is not null) summary.Add(main.Label);
-        if (bytes > 0) summary.Add(BodyFormatter.FormatSize(bytes));
+        if (main is not null)
+        {
+            summary.Add(main.Label);
+        }
+
+        if (bytes > 0)
+        {
+            summary.Add(BodyFormatter.FormatSize(bytes));
+        }
 
         string status = item.IsProtected ? "Protected"
             : item.Unsupported is not null ? "Not supported"
@@ -548,14 +666,20 @@ public sealed class MediaLibrary : IResponseTap, IDisposable
         foreach (var candidate in new[] { LastPathPart(pageUrl), LastPathPart(sourceUrl) })
         {
             if (candidate is not null && !s_genericNames.Contains(candidate) && !long.TryParse(candidate, out _))
+            {
                 return candidate.Replace('-', ' ').Replace('_', ' ');
+            }
         }
         return HostOf(pageUrl ?? sourceUrl) + " video";
     }
 
     private static string? LastPathPart(string? url)
     {
-        if (url is null || !Uri.TryCreate(url, UriKind.Absolute, out var uri)) return null;
+        if (url is null || !Uri.TryCreate(url, UriKind.Absolute, out var uri))
+        {
+            return null;
+        }
+
         var last = uri.AbsolutePath.TrimEnd('/').Split('/').LastOrDefault() ?? "";
         return Path.GetFileNameWithoutExtension(Uri.UnescapeDataString(last));
     }
@@ -565,7 +689,11 @@ public sealed class MediaLibrary : IResponseTap, IDisposable
     private static (int Width, int Height) ParseResolution(string? resolution)
     {
         var parts = resolution?.Split('x', 'X');
-        if (parts is { Length: 2 } && int.TryParse(parts[0], out var w) && int.TryParse(parts[1], out var h)) return (w, h);
+        if (parts is { Length: 2 } && int.TryParse(parts[0], out var w) && int.TryParse(parts[1], out var h))
+        {
+            return (w, h);
+        }
+
         return (0, 0);
     }
 
@@ -612,11 +740,22 @@ public sealed class MediaLibrary : IResponseTap, IDisposable
     private void MaybeScheduleThumbnail(ItemState item)
     {
         var ffmpeg = FfmpegPath;
-        if (item.ThumbnailState != 0 || item.IsProtected || ffmpeg is null) return;
+        if (item.ThumbnailState != 0 || item.IsProtected || ffmpeg is null)
+        {
+            return;
+        }
+
         var (primary, _) = Select(item, null, null);
-        if (primary is null || primary.Kind == MediaTrackKind.Audio) return;
+        if (primary is null || primary.Kind == MediaTrackKind.Audio)
+        {
+            return;
+        }
+
         bool enough = primary is RangeFileTrack ? primary.CapturedBytes >= 1024 * 1024 : primary.CapturedCount >= 2;
-        if (!enough) return;
+        if (!enough)
+        {
+            return;
+        }
 
         item.ThumbnailState = 1;
         var plan = primary.Plan(maxSegments: 3);
@@ -639,7 +778,10 @@ public sealed class MediaLibrary : IResponseTap, IDisposable
                 var (code, _) = await Ffmpeg.RunAsync(ffmpeg,
                     ["-y", "-i", source, "-vf", "thumbnail=30,scale=320:-2", "-frames:v", "1", output],
                     CancellationToken.None).ConfigureAwait(false);
-                if (code == 0 && File.Exists(output)) result = output;
+                if (code == 0 && File.Exists(output))
+                {
+                    result = output;
+                }
             }
         }
         catch (Exception ex) when (ex is IOException or InvalidOperationException or System.ComponentModel.Win32Exception or UnauthorizedAccessException)
@@ -647,7 +789,12 @@ public sealed class MediaLibrary : IResponseTap, IDisposable
         }
         finally
         {
-            try { File.Delete(source); } catch (IOException) { } catch (UnauthorizedAccessException) { }
+            try
+            {
+                File.Delete(source);
+            }
+            catch (IOException) { }
+            catch (UnauthorizedAccessException) { }
         }
 
         MediaItemInfo? changed = null;
@@ -657,10 +804,16 @@ public sealed class MediaLibrary : IResponseTap, IDisposable
             {
                 item.ThumbnailState = 2;
                 item.ThumbnailPath = result;
-                if (result is not null) changed = Snapshot(item);
+                if (result is not null)
+                {
+                    changed = Snapshot(item);
+                }
             }
         }
-        if (changed is not null) RaiseChanged(changed);
+        if (changed is not null)
+        {
+            RaiseChanged(changed);
+        }
     }
 
     // ================================================================ export & preview
@@ -679,12 +832,27 @@ public sealed class MediaLibrary : IResponseTap, IDisposable
         lock (_lock)
         {
             var item = _items.FirstOrDefault(i => i.Id == itemId);
-            if (item is null) return Fail("This video is no longer in the list.");
-            if (item.IsProtected) return Fail(item.ProtectionNote ?? "This video is protected and can't be saved.");
-            if (item.Unsupported is not null) return Fail(item.Unsupported);
+            if (item is null)
+            {
+                return Fail("This video is no longer in the list.");
+            }
+
+            if (item.IsProtected)
+            {
+                return Fail(item.ProtectionNote ?? "This video is protected and can't be saved.");
+            }
+
+            if (item.Unsupported is not null)
+            {
+                return Fail(item.Unsupported);
+            }
 
             var (primary, audio) = Select(item, request.VideoTrackKey, request.AudioTrackKey);
-            if (primary is null && audio is null) return Fail("Nothing has been captured for this video yet. Play it first.");
+            if (primary is null && audio is null)
+            {
+                return Fail("Nothing has been captured for this video yet. Play it first.");
+            }
+
             videoPlan = primary?.Plan();
             audioPlan = audio?.Plan();
             audioMissing = primary?.Kind == MediaTrackKind.Video && audio is null;
@@ -709,11 +877,25 @@ public sealed class MediaLibrary : IResponseTap, IDisposable
         var warnings = new List<string>();
         foreach (var plan in new[] { video, audio })
         {
-            if (plan is null) continue;
-            if (plan.Slices.Count == 0) return Fail(plan.Warning ?? "Nothing usable was captured for this video.");
-            if (plan.Warning is not null) warnings.Add(plan.Warning);
+            if (plan is null)
+            {
+                continue;
+            }
+
+            if (plan.Slices.Count == 0)
+            {
+                return Fail(plan.Warning ?? "Nothing usable was captured for this video.");
+            }
+
+            if (plan.Warning is not null)
+            {
+                warnings.Add(plan.Warning);
+            }
         }
-        if (audioMissing) warnings.Add("No audio track was captured, so the saved file has no sound.");
+        if (audioMissing)
+        {
+            warnings.Add("No audio track was captured, so the saved file has no sound.");
+        }
 
         var work = Path.Combine(_cacheDir, "work", Guid.NewGuid().ToString("N"));
         Directory.CreateDirectory(work);
@@ -723,8 +905,15 @@ public sealed class MediaLibrary : IResponseTap, IDisposable
             progress?.Report("Rebuilding the video from captured pieces…");
             string? videoFile = video is null ? null : Path.Combine(work, "video." + video.Container);
             string? audioFile = audio is null ? null : Path.Combine(work, "audio." + audio.Container);
-            if (video is not null) WritePlan(video, videoFile!, ct);
-            if (audio is not null) WritePlan(audio, audioFile!, ct);
+            if (video is not null)
+            {
+                WritePlan(video, videoFile!, ct);
+            }
+
+            if (audio is not null)
+            {
+                WritePlan(audio, audioFile!, ct);
+            }
 
             var ffmpeg = Ffmpeg.Locate(request.FfmpegPath);
             if (ffmpeg is not null)
@@ -735,22 +924,48 @@ public sealed class MediaLibrary : IResponseTap, IDisposable
                 {
                     var output = UniquePath(request.OutputFolder, baseName, candidate);
                     var args = new List<string> { "-y" };
-                    if (videoFile is not null) { args.Add("-i"); args.Add(videoFile); }
-                    if (audioFile is not null) { args.Add("-i"); args.Add(audioFile); }
+                    if (videoFile is not null)
+                    {
+                        args.Add("-i");
+                        args.Add(videoFile);
+                    }
+                    if (audioFile is not null)
+                    {
+                        args.Add("-i");
+                        args.Add(audioFile);
+                    }
                     if (videoFile is not null && audioFile is not null)
+                    {
                         args.AddRange(["-map", "0:v:0", "-map", "1:a:0"]);
+                    }
                     else
+                    {
                         args.AddRange(["-map", "0:v?", "-map", "0:a?"]);
+                    }
+
                     args.AddRange(["-c", "copy"]);
-                    if (candidate is ".mp4" or ".m4a") args.AddRange(["-movflags", "+faststart"]);
+                    if (candidate is ".mp4" or ".m4a")
+                    {
+                        args.AddRange(["-movflags", "+faststart"]);
+                    }
+
                     args.Add(output);
 
                     var (code, errors) = await Ffmpeg.RunAsync(ffmpeg, args, ct).ConfigureAwait(false);
                     if (code == 0 && File.Exists(output) && new FileInfo(output).Length > 0)
+                    {
                         return Succeed(output, [output], warnings);
-                    try { File.Delete(output); } catch (IOException) { }
+                    }
+
+                    try
+                    {
+                        File.Delete(output);
+                    }
+                    catch (IOException) { }
                     if (candidate == ".mkv" || ext == ".mkv")
+                    {
                         warnings.Add("ffmpeg couldn't combine the tracks (" + FirstLine(errors) + "), so the pieces were saved as-is.");
+                    }
                 }
             }
 
@@ -769,9 +984,14 @@ public sealed class MediaLibrary : IResponseTap, IDisposable
                 files.Add(target);
             }
             if (ffmpeg is null && files.Count > 1)
+            {
                 warnings.Insert(0, "Video and audio were saved as separate files. Set up ffmpeg to combine them into one MP4 automatically.");
+            }
             else if (ffmpeg is null && video?.Container == "ts")
+            {
                 warnings.Insert(0, "Saved as an MPEG-TS (.ts) file. Set up ffmpeg to get an MP4 instead.");
+            }
+
             return Succeed(files[0], files, warnings);
         }
         catch (OperationCanceledException)
@@ -784,7 +1004,12 @@ public sealed class MediaLibrary : IResponseTap, IDisposable
         }
         finally
         {
-            try { Directory.Delete(work, recursive: true); } catch (IOException) { } catch (UnauthorizedAccessException) { }
+            try
+            {
+                Directory.Delete(work, recursive: true);
+            }
+            catch (IOException) { }
+            catch (UnauthorizedAccessException) { }
         }
     }
 
@@ -802,9 +1027,20 @@ public sealed class MediaLibrary : IResponseTap, IDisposable
     {
         var containers = new[] { video?.Container, audio?.Container }.Where(c => c is not null).ToList();
         if (video is null)
+        {
             return audio!.Container switch { "mp3" => ".mp3", "webm" => ".webm", "ogg" => ".ogg", "flac" => ".flac", "wav" => ".wav", _ => ".m4a" };
-        if (containers.All(c => c == "webm")) return ".webm";
-        if (containers.Any(c => c is "webm" or "mkv" or "ogg")) return ".mkv";
+        }
+
+        if (containers.All(c => c == "webm"))
+        {
+            return ".webm";
+        }
+
+        if (containers.Any(c => c is "webm" or "mkv" or "ogg"))
+        {
+            return ".mkv";
+        }
+
         return ".mp4";
     }
 
@@ -818,7 +1054,10 @@ public sealed class MediaLibrary : IResponseTap, IDisposable
     {
         var path = Path.Combine(folder, baseName + extension);
         for (int n = 2; File.Exists(path); n++)
+        {
             path = Path.Combine(folder, $"{baseName} {n}{extension}");
+        }
+
         return path;
     }
 
@@ -827,9 +1066,16 @@ public sealed class MediaLibrary : IResponseTap, IDisposable
     {
         var sb = new StringBuilder();
         foreach (char ch in name)
+        {
             sb.Append(char.IsLetterOrDigit(ch) || ch is ' ' or '.' or '_' or '-' ? ch : ' ');
+        }
+
         var cleaned = string.Join(' ', sb.ToString().Split(' ', StringSplitOptions.RemoveEmptyEntries)).Trim('.', ' ');
-        if (cleaned.Length > 80) cleaned = cleaned[..80].Trim();
+        if (cleaned.Length > 80)
+        {
+            cleaned = cleaned[..80].Trim();
+        }
+
         return cleaned.Length == 0 ? "video" : cleaned;
     }
 
@@ -852,9 +1098,16 @@ public sealed class MediaLibrary : IResponseTap, IDisposable
         lock (_lock)
         {
             foreach (var item in _items)
+            {
                 foreach (var track in item.Tracks)
+                {
                     foreach (var piece in track.Pieces)
+                    {
                         piece.Delete();
+                    }
+                }
+            }
+
             _items.Clear();
             _itemsByKey.Clear();
             _hlsTracks.Clear();
@@ -862,33 +1115,55 @@ public sealed class MediaLibrary : IResponseTap, IDisposable
             _cacheFullWarned = false;
             foreach (var sub in new[] { "thumbs", "previews", "work" })
             {
-                try { Directory.Delete(Path.Combine(_cacheDir, sub), recursive: true); }
+                try
+                {
+                    Directory.Delete(Path.Combine(_cacheDir, sub), recursive: true);
+                }
                 catch (IOException) { }
                 catch (UnauthorizedAccessException) { }
             }
         }
-        try { Cleared?.Invoke(); } catch (Exception) { }
+        try
+        {
+            Cleared?.Invoke();
+        }
+        catch (Exception) { }
     }
 
     public void Dispose()
     {
         lock (_lock)
         {
-            if (_disposed) return;
+            if (_disposed)
+            {
+                return;
+            }
+
             _disposed = true;
         }
-        try { Directory.Delete(_cacheDir, recursive: true); }
+        try
+        {
+            Directory.Delete(_cacheDir, recursive: true);
+        }
         catch (IOException) { }
         catch (UnauthorizedAccessException) { }
     }
 
     private void RaiseChanged(MediaItemInfo info)
     {
-        try { ItemChanged?.Invoke(info); } catch (Exception) { }
+        try
+        {
+            ItemChanged?.Invoke(info);
+        }
+        catch (Exception) { }
     }
 
     private void RaiseWarning(string message)
     {
-        try { Warning?.Invoke(message); } catch (Exception) { }
+        try
+        {
+            Warning?.Invoke(message);
+        }
+        catch (Exception) { }
     }
 }

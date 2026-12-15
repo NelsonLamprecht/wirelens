@@ -43,7 +43,10 @@ internal static partial class DashParser
     {
         var doc = XDocument.Parse(text);
         var mpd = doc.Root ?? throw new FormatException("Empty MPD.");
-        if (mpd.Name.LocalName != "MPD") throw new FormatException("Not a DASH manifest.");
+        if (mpd.Name.LocalName != "MPD")
+        {
+            throw new FormatException("Not a DASH manifest.");
+        }
 
         var manifest = new DashManifest
         {
@@ -54,7 +57,10 @@ internal static partial class DashParser
         var periods = Children(mpd, "Period").ToList();
         manifest.PeriodCount = periods.Count;
         var period = periods.FirstOrDefault();
-        if (period is null) return manifest;
+        if (period is null)
+        {
+            return manifest;
+        }
 
         var periodDuration = ParseDuration((string?)period.Attribute("duration")) ?? manifest.Duration;
         string mpdBase = ResolveBase(mpdUrl, mpd);
@@ -63,11 +69,17 @@ internal static partial class DashParser
         foreach (var set in Children(period, "AdaptationSet"))
         {
             string setBase = ResolveBase(periodBase, set);
-            if (Children(set, "ContentProtection").Any()) manifest.IsProtected = true;
+            if (Children(set, "ContentProtection").Any())
+            {
+                manifest.IsProtected = true;
+            }
 
             foreach (var rep in Children(set, "Representation"))
             {
-                if (Children(rep, "ContentProtection").Any()) manifest.IsProtected = true;
+                if (Children(rep, "ContentProtection").Any())
+                {
+                    manifest.IsProtected = true;
+                }
 
                 string mime = Attr(rep, "mimeType") ?? Attr(set, "mimeType") ?? "";
                 string contentType = Attr(set, "contentType") ?? (mime.Contains('/') ? mime[..mime.IndexOf('/')] : "");
@@ -77,7 +89,10 @@ internal static partial class DashParser
                     "audio" => MediaTrackKind.Audio,
                     _ => null, // subtitles, thumbnail tiles, etc.
                 };
-                if (kind is null) continue;
+                if (kind is null)
+                {
+                    continue;
+                }
 
                 string repBase = ResolveBase(setBase, rep);
                 string id = Attr(rep, "id") ?? $"rep{manifest.Representations.Count}";
@@ -128,13 +143,33 @@ internal static partial class DashParser
     /// <summary>Combines AdaptationSet- and Representation-level templates (the latter wins per attribute).</summary>
     private static XElement? Merge(XElement? outer, XElement? inner)
     {
-        if (outer is null) return inner;
-        if (inner is null) return outer;
+        if (outer is null)
+        {
+            return inner;
+        }
+
+        if (inner is null)
+        {
+            return outer;
+        }
+
         var merged = new XElement(inner.Name);
-        foreach (var a in outer.Attributes()) merged.SetAttributeValue(a.Name, a.Value);
-        foreach (var a in inner.Attributes()) merged.SetAttributeValue(a.Name, a.Value);
+        foreach (var a in outer.Attributes())
+        {
+            merged.SetAttributeValue(a.Name, a.Value);
+        }
+
+        foreach (var a in inner.Attributes())
+        {
+            merged.SetAttributeValue(a.Name, a.Value);
+        }
+
         var timeline = Child(inner, "SegmentTimeline") ?? Child(outer, "SegmentTimeline");
-        if (timeline is not null) merged.Add(new XElement(timeline));
+        if (timeline is not null)
+        {
+            merged.Add(new XElement(timeline));
+        }
+
         return merged;
     }
 
@@ -149,7 +184,10 @@ internal static partial class DashParser
         SegmentRef? init = initialization is null
             ? null
             : new SegmentRef(MediaUrl.Resolve(baseUrl, Substitute(initialization, repId, bandwidth, 0, 0)), null, null);
-        if (media is null) return (init, null);
+        if (media is null)
+        {
+            return (init, null);
+        }
 
         var segments = new List<SegmentRef>();
         var timeline = Child(template, "SegmentTimeline");
@@ -162,9 +200,17 @@ internal static partial class DashParser
             for (int i = 0; i < entries.Count && segments.Count < MaxSegmentsPerTrack; i++)
             {
                 var s = entries[i];
-                if (Attr(s, "t") is { } t) time = ParseLong(t);
+                if (Attr(s, "t") is { } t)
+                {
+                    time = ParseLong(t);
+                }
+
                 long d = ParseLong(Attr(s, "d"));
-                if (d <= 0) break;
+                if (d <= 0)
+                {
+                    break;
+                }
+
                 long repeat = Attr(s, "r") is { } r ? long.Parse(r, CultureInfo.InvariantCulture) : 0;
                 if (repeat < 0)
                 {
@@ -242,9 +288,17 @@ internal static partial class DashParser
 
     private static (long? Offset, long? Length) ParseRange(string? range)
     {
-        if (range is null) return (null, null);
+        if (range is null)
+        {
+            return (null, null);
+        }
+
         var parts = range.Split('-');
-        if (parts.Length != 2) return (null, null);
+        if (parts.Length != 2)
+        {
+            return (null, null);
+        }
+
         long start = ParseLong(parts[0]);
         long end = ParseLong(parts[1]);
         return (start, end - start + 1);
@@ -272,9 +326,17 @@ internal static partial class DashParser
 
     internal static TimeSpan? ParseDuration(string? text)
     {
-        if (string.IsNullOrWhiteSpace(text)) return null;
+        if (string.IsNullOrWhiteSpace(text))
+        {
+            return null;
+        }
+
         var m = IsoDuration().Match(text.Trim());
-        if (!m.Success) return null;
+        if (!m.Success)
+        {
+            return null;
+        }
+
         double Part(string g) => m.Groups[g].Success ? double.Parse(m.Groups[g].Value, CultureInfo.InvariantCulture) : 0;
         double seconds = Part("y") * 365 * 86400 + Part("mo") * 30 * 86400 + Part("d") * 86400 +
                          Part("h") * 3600 + Part("mi") * 60 + Part("s");

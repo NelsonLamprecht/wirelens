@@ -6,10 +6,10 @@ using Microsoft.UI.Xaml;
 using Microsoft.UI.Xaml.Controls;
 using Microsoft.UI.Xaml.Input;
 using Microsoft.UI.Xaml.Media;
-using Wirelens.Core;
-using Wirelens.Core.Media;
 using Windows.ApplicationModel.DataTransfer;
 using Windows.Graphics;
+using Wirelens.Core;
+using Wirelens.Core.Media;
 
 namespace Wirelens.App;
 
@@ -79,8 +79,15 @@ public sealed partial class MainWindow : Window
         _tunnelTimer.Interval = TimeSpan.FromSeconds(1);
         _tunnelTimer.Tick += (_, _) =>
         {
-            foreach (var vm in _openTunnels) vm.Refresh();
-            if (_selected is not null && _openTunnels.Contains(_selected)) ShowDetails(_selected);
+            foreach (var vm in _openTunnels)
+            {
+                vm.Refresh();
+            }
+
+            if (_selected is not null && _openTunnels.Contains(_selected))
+            {
+                ShowDetails(_selected);
+            }
         };
         _tunnelTimer.Start();
 
@@ -102,8 +109,10 @@ public sealed partial class MainWindow : Window
         }
 
         if (recovered)
+        {
             ShowBanner(InfoBarSeverity.Informational, "Proxy settings restored",
                 "wirelens didn't shut down cleanly last time, so your previous Windows proxy settings were put back.");
+        }
 
         SetCapture(true);
     }
@@ -116,8 +125,14 @@ public sealed partial class MainWindow : Window
     {
         try
         {
-            if (on) WindowsSystemProxy.Enable(_proxy.Address, _proxyBackupFile);
-            else WindowsSystemProxy.Restore(_proxyBackupFile);
+            if (on)
+            {
+                WindowsSystemProxy.Enable(_proxy.Address, _proxyBackupFile);
+            }
+            else
+            {
+                WindowsSystemProxy.Restore(_proxyBackupFile);
+            }
         }
         catch (Exception ex)
         {
@@ -154,8 +169,16 @@ public sealed partial class MainWindow : Window
                 CloseButtonText = "Cancel",
                 DefaultButton = ContentDialogButton.Primary,
             };
-            if (await dialog.ShowAsync() != ContentDialogResult.Primary) return;
-            if (!TryTrustRoot()) return;
+            if (await dialog.ShowAsync() != ContentDialogResult.Primary)
+            {
+                return;
+            }
+
+            if (!TryTrustRoot())
+            {
+                return;
+            }
+
             DecryptToggle.IsChecked = true;
         }
 
@@ -166,12 +189,16 @@ public sealed partial class MainWindow : Window
         UpdateStatus();
 
         if (want)
+        {
             ShowBanner(InfoBarSeverity.Success, "HTTPS decryption is on",
                 "New HTTPS connections are decrypted. Firefox uses its own certificate store; if it shows " +
                 "certificate errors, enable security.enterprise_roots.enabled in about:config. Apps that pin " +
                 "certificates will fail and show up as errors.");
+        }
         else
+        {
             Banner.IsOpen = false;
+        }
     }
 
     private bool TryTrustRoot()
@@ -185,7 +212,11 @@ public sealed partial class MainWindow : Window
             // Thrown when the user clicks "No" in the Windows security warning.
         }
 
-        if (_ca.IsRootTrusted()) return true;
+        if (_ca.IsRootTrusted())
+        {
+            return true;
+        }
+
         ShowBanner(InfoBarSeverity.Warning, "Certificate not trusted",
             "Windows didn't add the wirelens certificate, so HTTPS can't be decrypted.");
         return false;
@@ -198,7 +229,10 @@ public sealed partial class MainWindow : Window
         var vm = new SessionViewModel(session);
         _all.Add(vm);
         _byId[session.Id] = vm;
-        if (IsOpenTunnel(session)) _openTunnels.Add(vm);
+        if (IsOpenTunnel(session))
+        {
+            _openTunnels.Add(vm);
+        }
 
         if (_all.Count > MaxSessions)
         {
@@ -209,18 +243,35 @@ public sealed partial class MainWindow : Window
         if (vm.Matches(_filter))
         {
             _visible.Add(vm);
-            if (AutoScrollToggle.IsChecked == true) SessionList.ScrollIntoView(vm);
+            if (AutoScrollToggle.IsChecked == true)
+            {
+                SessionList.ScrollIntoView(vm);
+            }
         }
         UpdateCounts();
     }
 
     private void OnSessionUpdated(Session session)
     {
-        if (!_byId.TryGetValue(session.Id, out var vm)) return;
+        if (!_byId.TryGetValue(session.Id, out var vm))
+        {
+            return;
+        }
+
         vm.Refresh();
-        if (IsOpenTunnel(session)) _openTunnels.Add(vm);
-        else _openTunnels.Remove(vm);
-        if (vm == _selected) ShowDetails(vm);
+        if (IsOpenTunnel(session))
+        {
+            _openTunnels.Add(vm);
+        }
+        else
+        {
+            _openTunnels.Remove(vm);
+        }
+
+        if (vm == _selected)
+        {
+            ShowDetails(vm);
+        }
     }
 
     private static bool IsOpenTunnel(Session s) =>
@@ -243,9 +294,16 @@ public sealed partial class MainWindow : Window
         _visible.Clear();
         foreach (var vm in _all)
         {
-            if (vm.Matches(_filter)) _visible.Add(vm);
+            if (vm.Matches(_filter))
+            {
+                _visible.Add(vm);
+            }
         }
-        if (selected is not null && _visible.Contains(selected)) SessionList.SelectedItem = selected;
+        if (selected is not null && _visible.Contains(selected))
+        {
+            SessionList.SelectedItem = selected;
+        }
+
         UpdateCounts();
     }
 
@@ -287,12 +345,18 @@ public sealed partial class MainWindow : Window
     private void SessionList_RightTapped(object sender, RightTappedRoutedEventArgs e)
     {
         if ((e.OriginalSource as FrameworkElement)?.DataContext is SessionViewModel vm)
+        {
             SessionList.SelectedItem = vm;
+        }
     }
 
     private void CopyUrl_Click(object sender, RoutedEventArgs e)
     {
-        if (_selected is null) return;
+        if (_selected is null)
+        {
+            return;
+        }
+
         var package = new DataPackage();
         package.SetText(_selected.Url);
         Clipboard.SetContent(package);
@@ -301,14 +365,20 @@ public sealed partial class MainWindow : Window
     private void FilterHost_Click(object sender, RoutedEventArgs e)
     {
         if (_selected is not null)
+        {
             FilterBox.Text = _selected.Host; // TextChanged applies the filter
+        }
     }
 
     // ------------------------------------------------------------------ view switching
 
     private void ViewSwitcher_SelectionChanged(SelectorBar sender, SelectorBarSelectionChangedEventArgs args)
     {
-        if (MediaPanel is null || TrafficPanel is null) return; // can fire while the page is still loading
+        if (MediaPanel is null || TrafficPanel is null)
+        {
+            return; // can fire while the page is still loading
+        }
+
         bool media = ViewSwitcher.SelectedItem == MediaTab;
         MediaPanel.Visibility = media ? Visibility.Visible : Visibility.Collapsed;
         TrafficPanel.Visibility = media ? Visibility.Collapsed : Visibility.Visible;
@@ -326,7 +396,9 @@ public sealed partial class MainWindow : Window
             return;
         }
         if (TryTrustRoot())
+        {
             ShowBanner(InfoBarSeverity.Success, "Certificate trusted", "Turn on \"Decrypt HTTPS\" to start reading HTTPS traffic.");
+        }
     }
 
     private void RemoveCertificate_Click(object sender, RoutedEventArgs e)

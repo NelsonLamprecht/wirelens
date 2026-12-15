@@ -31,7 +31,9 @@ internal static class HlsParser
         var lines = text.Replace("\r", "").Split('\n');
         int first = Array.FindIndex(lines, l => l.Trim().Length > 0);
         if (first < 0 || !lines[first].Trim().StartsWith("#EXTM3U", StringComparison.Ordinal))
+        {
             throw new FormatException("Not an HLS playlist (missing #EXTM3U).");
+        }
 
         var playlist = new HlsPlaylist();
         Dictionary<string, string>? pendingVariant = null;
@@ -42,7 +44,10 @@ internal static class HlsParser
         foreach (var raw in lines)
         {
             var line = raw.Trim();
-            if (line.Length == 0) continue;
+            if (line.Length == 0)
+            {
+                continue;
+            }
 
             if (line.StartsWith('#'))
             {
@@ -55,9 +60,12 @@ internal static class HlsParser
                     case "#EXT-X-MEDIA":
                         var media = ParseAttributes(value);
                         if (media.TryGetValue("URI", out var mediaUri))
+                        {
                             playlist.Renditions.Add(new HlsRendition(MediaUrl.Resolve(playlistUrl, mediaUri),
                                 media.GetValueOrDefault("TYPE", ""), media.GetValueOrDefault("GROUP-ID"),
                                 media.GetValueOrDefault("NAME"), media.GetValueOrDefault("LANGUAGE")));
+                        }
+
                         break;
                     case "#EXTINF":
                         var durationText = value.Split(',')[0];
@@ -93,7 +101,11 @@ internal static class HlsParser
                         playlist.Ended = true;
                         break;
                     case "#EXT-X-PLAYLIST-TYPE":
-                        if (value.Trim() == "VOD") playlist.Ended = true;
+                        if (value.Trim() == "VOD")
+                        {
+                            playlist.Ended = true;
+                        }
+
                         break;
                 }
                 continue;
@@ -150,14 +162,22 @@ internal static class HlsParser
         while (i < text.Length)
         {
             int eq = text.IndexOf('=', i);
-            if (eq < 0) break;
+            if (eq < 0)
+            {
+                break;
+            }
+
             var key = text[i..eq].Trim().TrimStart(',').Trim();
             i = eq + 1;
             string value;
             if (i < text.Length && text[i] == '"')
             {
                 int close = text.IndexOf('"', i + 1);
-                if (close < 0) close = text.Length;
+                if (close < 0)
+                {
+                    close = text.Length;
+                }
+
                 value = text[(i + 1)..close];
                 i = close + 1;
                 int comma = text.IndexOf(',', i);
@@ -170,7 +190,10 @@ internal static class HlsParser
                 value = text[i..end].Trim();
                 i = end + 1;
             }
-            if (key.Length > 0) result[key] = value;
+            if (key.Length > 0)
+            {
+                result[key] = value;
+            }
         }
         return result;
     }

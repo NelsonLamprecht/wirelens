@@ -24,25 +24,36 @@ internal static class MediaClassifier
 
     public static MediaRole Classify(Session session)
     {
-        if (session.StatusCode is not (200 or 206)) return MediaRole.None;
+        if (session.StatusCode is not (200 or 206))
+        {
+            return MediaRole.None;
+        }
 
         var media = BodyFormatter.MediaType(session.ResponseContentType) ?? "";
         var ext = Extension(session.Url);
 
         if (media is "application/vnd.apple.mpegurl" or "application/x-mpegurl" or "audio/mpegurl" or "audio/x-mpegurl" ||
             ext == ".m3u8")
+        {
             return MediaRole.HlsPlaylist;
+        }
 
         if (media == "application/dash+xml" || ext == ".mpd")
+        {
             return MediaRole.DashManifest;
+        }
 
         if (media.StartsWith("video/", StringComparison.Ordinal) || media.StartsWith("audio/", StringComparison.Ordinal) ||
             media is "application/mp4" or "application/x-mpegts")
+        {
             return MediaRole.Piece;
+        }
 
         if (media is "" or "application/octet-stream" or "binary/octet-stream" or "application/binary" &&
             s_pieceExtensions.Contains(ext))
+        {
             return MediaRole.Piece;
+        }
 
         return MediaRole.None;
     }
@@ -53,7 +64,10 @@ internal static class MediaClassifier
         var ext = Extension(url);
         var media = BodyFormatter.MediaType(contentType) ?? "";
         if (s_segmentOnlyExtensions.Contains(ext) || media is "video/mp2t" or "video/iso.segment" or "audio/aac")
+        {
             return false;
+        }
+
         return s_progressiveExtensions.Contains(ext) ||
                media is "video/mp4" or "video/webm" or "video/quicktime" or "video/x-matroska" or "video/ogg" or
                    "audio/mpeg" or "audio/mp4" or "audio/ogg" or "audio/webm" or "audio/wav" or "audio/flac" or "audio/x-m4a";
@@ -61,7 +75,11 @@ internal static class MediaClassifier
 
     public static string Extension(string url)
     {
-        if (!Uri.TryCreate(url, UriKind.Absolute, out var uri)) return "";
+        if (!Uri.TryCreate(url, UriKind.Absolute, out var uri))
+        {
+            return "";
+        }
+
         return Path.GetExtension(uri.AbsolutePath).ToLowerInvariant();
     }
 }
@@ -71,7 +89,11 @@ internal static class MediaUrl
     /// <summary>Canonical absolute form (no fragment) so URLs from manifests and requests compare equal.</summary>
     public static string Normalize(string url)
     {
-        if (!Uri.TryCreate(url, UriKind.Absolute, out var uri)) return url;
+        if (!Uri.TryCreate(url, UriKind.Absolute, out var uri))
+        {
+            return url;
+        }
+
         var s = uri.AbsoluteUri;
         int hash = s.IndexOf('#');
         return hash >= 0 ? s[..hash] : s;
@@ -81,7 +103,10 @@ internal static class MediaUrl
     {
         relative = relative.Trim();
         if (Uri.TryCreate(new Uri(baseUrl), relative, out var resolved))
+        {
             return Normalize(resolved.AbsoluteUri);
+        }
+
         return relative;
     }
 }

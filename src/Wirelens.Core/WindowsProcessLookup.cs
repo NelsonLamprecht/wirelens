@@ -39,8 +39,16 @@ internal static class WindowsProcessLookup
         try
         {
             int? pid = ipv6 ? FindPidV6(clientPort, serverPort) : FindPidV4(clientPort, serverPort);
-            if (pid is null) return null;
-            if (pid == 0) return "System";
+            if (pid is null)
+            {
+                return null;
+            }
+
+            if (pid == 0)
+            {
+                return "System";
+            }
+
             using var process = Process.GetProcessById(pid.Value);
             return $"{process.ProcessName}:{pid}";
         }
@@ -58,7 +66,9 @@ internal static class WindowsProcessLookup
             {
                 var row = Marshal.PtrToStructure<TcpRowV4>(ptr + i * size);
                 if (Port(row.LocalPort) == clientPort && Port(row.RemotePort) == serverPort)
+                {
                     return (int)row.OwningPid;
+                }
             }
             return null;
         });
@@ -71,7 +81,9 @@ internal static class WindowsProcessLookup
             {
                 var row = Marshal.PtrToStructure<TcpRowV6>(ptr + i * size);
                 if (Port(row.LocalPort) == clientPort && Port(row.RemotePort) == serverPort)
+                {
                     return (int)row.OwningPid;
+                }
             }
             return null;
         });
@@ -87,8 +99,16 @@ internal static class WindowsProcessLookup
             try
             {
                 uint result = GetExtendedTcpTable(buffer, ref size, false, family, TCP_TABLE_OWNER_PID_CONNECTIONS, 0);
-                if (result == ERROR_INSUFFICIENT_BUFFER) continue;
-                if (result != 0) return null;
+                if (result == ERROR_INSUFFICIENT_BUFFER)
+                {
+                    continue;
+                }
+
+                if (result != 0)
+                {
+                    return null;
+                }
+
                 int count = Marshal.ReadInt32(buffer);
                 // Rows start after the 4-byte count (both row types are 4-byte aligned).
                 return scan(buffer + 4, count);

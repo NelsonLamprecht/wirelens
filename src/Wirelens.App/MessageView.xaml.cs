@@ -52,15 +52,24 @@ public sealed partial class MessageView : UserControl
 
             // Decompressing and formatting can take a moment for big bodies; keep the UI responsive.
             var rendered = await Task.Run(() => Render(content));
-            if (version != _version) return; // a newer session was selected meanwhile
+            if (version != _version)
+            {
+                return; // a newer session was selected meanwhile
+            }
 
             BodyInfo.Text = rendered.Info;
             RawText.Text = rendered.Raw;
 
             if (rendered.ImageBytes is { } imageBytes && await TryShowImageAsync(imageBytes, version))
+            {
                 return;
+            }
 
-            if (version != _version) return;
+            if (version != _version)
+            {
+                return;
+            }
+
             BodyImage.Source = null;
             ImagePanel.Visibility = Visibility.Collapsed;
             BodyText.Visibility = Visibility.Visible;
@@ -68,7 +77,11 @@ public sealed partial class MessageView : UserControl
         }
         catch (Exception ex)
         {
-            if (version != _version) return;
+            if (version != _version)
+            {
+                return;
+            }
+
             BodyText.Visibility = Visibility.Visible;
             ImagePanel.Visibility = Visibility.Collapsed;
             BodyText.Text = $"Couldn't display this body: {ex.Message}";
@@ -82,7 +95,11 @@ public sealed partial class MessageView : UserControl
             var bitmap = new BitmapImage();
             using var stream = new MemoryStream(bytes);
             await bitmap.SetSourceAsync(stream.AsRandomAccessStream());
-            if (version != _version) return true;
+            if (version != _version)
+            {
+                return true;
+            }
+
             BodyImage.Source = bitmap;
             ImagePanel.Visibility = Visibility.Visible;
             BodyText.Visibility = Visibility.Collapsed;
@@ -99,19 +116,33 @@ public sealed partial class MessageView : UserControl
     private static Rendered Render(MessageContent c)
     {
         if (c.BodyLength == 0)
+        {
             return new Rendered("No body", "", c.HeadText, null);
+        }
 
         var decoded = BodyFormatter.Decode(c.Body, c.Headers);
         var info = new List<string>();
         var media = BodyFormatter.MediaType(c.ContentType);
-        if (media is not null) info.Add(media);
+        if (media is not null)
+        {
+            info.Add(media);
+        }
+
         info.Add(BodyFormatter.FormatSize(c.BodyLength));
         if (decoded.AppliedEncoding is not null)
+        {
             info.Add($"{decoded.AppliedEncoding} → {BodyFormatter.FormatSize(decoded.Bytes.Length)}");
+        }
+
         if (decoded.Error is not null)
+        {
             info.Add($"couldn't decompress: {decoded.Error}");
+        }
+
         if (c.Truncated)
+        {
             info.Add($"only the first {BodyFormatter.FormatSize(c.Body.Length)} was captured");
+        }
 
         bool decodedOk = decoded.Error is null;
         bool isImage = decodedOk && BodyFormatter.IsImage(c.ContentType);
@@ -131,7 +162,11 @@ public sealed partial class MessageView : UserControl
 
     private void UpdateTabs()
     {
-        if (HeadersList is null || BodyPanel is null || RawText is null || EmptyText is null) return; // still loading
+        if (HeadersList is null || BodyPanel is null || RawText is null || EmptyText is null)
+        {
+            return; // still loading
+        }
+
         var selected = Tabs.SelectedItem ?? HeadersTab;
         HeadersList.Visibility = Vis(_hasMessage && selected == HeadersTab);
         BodyPanel.Visibility = Vis(_hasMessage && selected == BodyTab);

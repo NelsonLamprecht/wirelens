@@ -24,14 +24,22 @@ internal static class Http1
         do
         {
             line = await reader.ReadLineAsync(MaxLineLength, ct).ConfigureAwait(false);
-            if (line is null) return null;
+            if (line is null)
+            {
+                return null;
+            }
             // Tolerate stray CRLFs between pipelined requests.
-            if (line.Length == 0 && ++blankLines > 8) throw new HttpProtocolException("Too many blank lines.");
+            if (line.Length == 0 && ++blankLines > 8)
+            {
+                throw new HttpProtocolException("Too many blank lines.");
+            }
         } while (line.Length == 0);
 
         var parts = line.Split(' ');
         if (parts.Length != 3 || !parts[2].StartsWith("HTTP/", StringComparison.Ordinal))
+        {
             throw new HttpProtocolException($"Malformed request line: {Truncate(line)}");
+        }
 
         var headers = await ReadHeadersAsync(reader, ct).ConfigureAwait(false);
         return new RequestHead(parts[0], parts[1], parts[2], headers);
@@ -40,12 +48,17 @@ internal static class Http1
     public static async Task<ResponseHead?> ReadResponseHeadAsync(HttpStreamReader reader, CancellationToken ct)
     {
         var line = await reader.ReadLineAsync(MaxLineLength, ct).ConfigureAwait(false);
-        if (line is null) return null;
+        if (line is null)
+        {
+            return null;
+        }
 
         var parts = line.Split(' ', 3);
         if (parts.Length < 2 || !parts[0].StartsWith("HTTP/", StringComparison.Ordinal) ||
             !int.TryParse(parts[1], NumberStyles.None, CultureInfo.InvariantCulture, out int status))
+        {
             throw new HttpProtocolException($"Malformed status line: {Truncate(line)}");
+        }
 
         var headers = await ReadHeadersAsync(reader, ct).ConfigureAwait(false);
         return new ResponseHead(parts[0], status, parts.Length > 2 ? parts[2] : "", headers);
@@ -62,11 +75,16 @@ internal static class Http1
         {
             var line = await reader.ReadLineAsync(MaxLineLength, ct).ConfigureAwait(false)
                 ?? throw new IOException("Connection closed while reading headers.");
-            if (line.Length == 0) break;
+            if (line.Length == 0)
+            {
+                break;
+            }
 
             total += line.Length;
             if (total > MaxHeaderBytes || pending.Count > MaxHeaderCount)
+            {
                 throw new HttpProtocolException("Headers are too large.");
+            }
 
             if ((line[0] == ' ' || line[0] == '\t') && lastName is not null && pending.Count > 0)
             {
@@ -77,12 +95,20 @@ internal static class Http1
             }
 
             int colon = line.IndexOf(':');
-            if (colon <= 0) throw new HttpProtocolException($"Malformed header: {Truncate(line)}");
+            if (colon <= 0)
+            {
+                throw new HttpProtocolException($"Malformed header: {Truncate(line)}");
+            }
+
             lastName = line[..colon].Trim();
             pending.Add(new(lastName, line[(colon + 1)..].Trim()));
         }
 
-        foreach (var h in pending) headers.Add(h.Key, h.Value);
+        foreach (var h in pending)
+        {
+            headers.Add(h.Key, h.Value);
+        }
+
         return headers;
     }
 
@@ -99,7 +125,11 @@ internal static class Http1
     {
         var sb = new StringBuilder(512);
         sb.Append(version).Append(' ').Append(status.ToString(CultureInfo.InvariantCulture));
-        if (reason.Length > 0) sb.Append(' ').Append(reason);
+        if (reason.Length > 0)
+        {
+            sb.Append(' ').Append(reason);
+        }
+
         sb.Append("\r\n");
         headers.AppendTo(sb);
         sb.Append("\r\n");
@@ -108,7 +138,11 @@ internal static class Http1
 
     public static (BodyKind Kind, long Length) GetRequestFraming(HeaderList headers)
     {
-        if (headers.HasToken("Transfer-Encoding", "chunked")) return (BodyKind.Chunked, 0);
+        if (headers.HasToken("Transfer-Encoding", "chunked"))
+        {
+            return (BodyKind.Chunked, 0);
+        }
+
         var cl = ParseContentLength(headers);
         return cl > 0 ? (BodyKind.ContentLength, cl) : (BodyKind.None, 0);
     }
@@ -117,30 +151,59 @@ internal static class Http1
     {
         if (string.Equals(requestMethod, "HEAD", StringComparison.OrdinalIgnoreCase) ||
             status is >= 100 and < 200 or 204 or 304)
+        {
             return (BodyKind.None, 0);
-        if (headers.HasToken("Transfer-Encoding", "chunked")) return (BodyKind.Chunked, 0);
+        }
+
+        if (headers.HasToken("Transfer-Encoding", "chunked"))
+        {
+            return (BodyKind.Chunked, 0);
+        }
+
         var cl = ParseContentLength(headers);
-        if (cl >= 0) return cl == 0 ? (BodyKind.None, 0) : (BodyKind.ContentLength, cl);
+        if (cl >= 0)
+        {
+            return cl == 0 ? (BodyKind.None, 0) : (BodyKind.ContentLength, cl);
+        }
+
         return (BodyKind.UntilClose, 0);
     }
 
     private static long ParseContentLength(HeaderList headers)
     {
         var value = headers.Get("Content-Length");
-        if (value is null) return -1;
+        if (value is null)
+        {
+            return -1;
+        }
         // Some servers send "123, 123"; take the first value.
         int comma = value.IndexOf(',');
-        if (comma >= 0) value = value[..comma];
+        if (comma >= 0)
+        {
+            value = value[..comma];
+        }
+
         if (!long.TryParse(value.Trim(), NumberStyles.None, CultureInfo.InvariantCulture, out long n))
+        {
             throw new HttpProtocolException($"Invalid Content-Length: {Truncate(value)}");
+        }
+
         return n;
     }
 
     /// <summary>True if the sender of this message intends to close the connection after it.</summary>
     public static bool WantsClose(string version, HeaderList headers)
     {
-        if (headers.HasToken("Connection", "close")) return true;
-        if (version == "HTTP/1.0") return !headers.HasToken("Connection", "keep-alive");
+        if (headers.HasToken("Connection", "close"))
+        {
+            return true;
+        }
+
+        if (version == "HTTP/1.0")
+        {
+            return !headers.HasToken("Connection", "keep-alive");
+        }
+
         return false;
     }
 
@@ -154,7 +217,10 @@ internal static class Http1
         HttpStreamReader source, BufferedStream destination, BodyKind kind, long length,
         BodyCapture capture, CancellationToken ct)
     {
-        if (kind == BodyKind.None) return;
+        if (kind == BodyKind.None)
+        {
+            return;
+        }
 
         byte[] buffer = ArrayPool<byte>.Shared.Rent(64 * 1024);
         try
@@ -170,7 +236,11 @@ internal static class Http1
                     {
                         await FlushIfStarvedAsync().ConfigureAwait(false);
                         int n = await source.ReadAsync(buffer, ct).ConfigureAwait(false);
-                        if (n == 0) break;
+                        if (n == 0)
+                        {
+                            break;
+                        }
+
                         await destination.WriteAsync(buffer.AsMemory(0, n), ct).ConfigureAwait(false);
                         capture.Append(buffer.AsSpan(0, n));
                     }
@@ -186,9 +256,15 @@ internal static class Http1
 
                         var sizeText = sizeLine;
                         int semi = sizeText.IndexOf(';');
-                        if (semi >= 0) sizeText = sizeText[..semi];
+                        if (semi >= 0)
+                        {
+                            sizeText = sizeText[..semi];
+                        }
+
                         if (!long.TryParse(sizeText.Trim(), NumberStyles.AllowHexSpecifier, CultureInfo.InvariantCulture, out long size) || size < 0)
+                        {
                             throw new HttpProtocolException($"Invalid chunk size: {Truncate(sizeLine)}");
+                        }
 
                         if (size == 0)
                         {
@@ -199,7 +275,10 @@ internal static class Http1
                                 var trailer = await source.ReadLineAsync(MaxLineLength, ct).ConfigureAwait(false)
                                     ?? throw new IOException("Connection closed while reading chunk trailers.");
                                 await WriteLineAsync(trailer).ConfigureAwait(false);
-                                if (trailer.Length == 0) break;
+                                if (trailer.Length == 0)
+                                {
+                                    break;
+                                }
                             }
                             break;
                         }
@@ -208,7 +287,11 @@ internal static class Http1
                         await FlushIfStarvedAsync().ConfigureAwait(false);
                         var crlf = await source.ReadLineAsync(MaxLineLength, ct).ConfigureAwait(false)
                             ?? throw new IOException("Connection closed after a chunk.");
-                        if (crlf.Length != 0) throw new HttpProtocolException("Missing CRLF after chunk data.");
+                        if (crlf.Length != 0)
+                        {
+                            throw new HttpProtocolException("Missing CRLF after chunk data.");
+                        }
+
                         await WriteLineAsync("").ConfigureAwait(false);
                     }
                     break;
@@ -226,7 +309,11 @@ internal static class Http1
                 await FlushIfStarvedAsync().ConfigureAwait(false);
                 int toRead = (int)Math.Min(buffer.Length, remaining);
                 int n = await source.ReadAsync(buffer.AsMemory(0, toRead), ct).ConfigureAwait(false);
-                if (n == 0) throw new IOException("Connection closed before the body was complete.");
+                if (n == 0)
+                {
+                    throw new IOException("Connection closed before the body was complete.");
+                }
+
                 await destination.WriteAsync(buffer.AsMemory(0, n), ct).ConfigureAwait(false);
                 capture.Append(buffer.AsSpan(0, n));
                 remaining -= n;
@@ -239,7 +326,9 @@ internal static class Http1
         async ValueTask FlushIfStarvedAsync()
         {
             if (source.BufferedCount == 0)
+            {
                 await destination.FlushAsync(ct).ConfigureAwait(false);
+            }
         }
     }
 
@@ -262,19 +351,34 @@ internal sealed class BodyCapture(int limit, IResponseSink? sink = null)
     public void CompleteSink(bool success)
     {
         var s = Interlocked.Exchange(ref _sink, null);
-        if (s is null) return;
-        try { s.Complete(success); } catch (Exception) { /* a faulty sink must not break proxying */ }
+        if (s is null)
+        {
+            return;
+        }
+
+        try
+        {
+            s.Complete(success);
+        }
+        catch (Exception) { /* a faulty sink must not break proxying */ }
     }
 
     public void Append(ReadOnlySpan<byte> bytes)
     {
         if (_sink is { } s)
         {
-            try { s.Write(bytes); }
+            try
+            {
+                s.Write(bytes);
+            }
             catch (Exception)
             {
                 _sink = null;
-                try { s.Complete(false); } catch (Exception) { }
+                try
+                {
+                    s.Complete(false);
+                }
+                catch (Exception) { }
             }
         }
 
@@ -283,7 +387,11 @@ internal sealed class BodyCapture(int limit, IResponseSink? sink = null)
         int room = limit - (int)_data.Length;
         if (room <= 0)
         {
-            if (bytes.Length > 0) Truncated = true;
+            if (bytes.Length > 0)
+            {
+                Truncated = true;
+            }
+
             return;
         }
         if (bytes.Length > room)

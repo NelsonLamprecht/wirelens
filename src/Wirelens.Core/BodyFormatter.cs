@@ -23,7 +23,9 @@ public static class BodyFormatter
     {
         var encodingHeader = headers.Get("Content-Encoding");
         if (string.IsNullOrWhiteSpace(encodingHeader) || body.Length == 0)
+        {
             return new DecodedBody(body, null, null);
+        }
 
         var encodings = encodingHeader.Split(',', StringSplitOptions.RemoveEmptyEntries | StringSplitOptions.TrimEntries);
         byte[] data = body;
@@ -52,8 +54,14 @@ public static class BodyFormatter
     private static byte[] InflateDeflate(byte[] data)
     {
         // "deflate" is supposed to be zlib-wrapped, but some servers send raw deflate.
-        try { return Inflate(new ZLibStream(new MemoryStream(data), CompressionMode.Decompress)); }
-        catch (InvalidDataException) { return Inflate(new DeflateStream(new MemoryStream(data), CompressionMode.Decompress)); }
+        try
+        {
+            return Inflate(new ZLibStream(new MemoryStream(data), CompressionMode.Decompress));
+        }
+        catch (InvalidDataException)
+        {
+            return Inflate(new DeflateStream(new MemoryStream(data), CompressionMode.Decompress));
+        }
     }
 
     private static byte[] Inflate(Stream decompressor)
@@ -67,7 +75,9 @@ public static class BodyFormatter
             {
                 output.Write(buffer, 0, n);
                 if (output.Length > MaxDecodedBytes)
+                {
                     throw new InvalidDataException("Decoded body is larger than 64 MB; showing it raw.");
+                }
             }
             return output.ToArray();
         }
@@ -75,7 +85,11 @@ public static class BodyFormatter
 
     public static string? MediaType(string? contentType)
     {
-        if (string.IsNullOrWhiteSpace(contentType)) return null;
+        if (string.IsNullOrWhiteSpace(contentType))
+        {
+            return null;
+        }
+
         int semi = contentType.IndexOf(';');
         return (semi >= 0 ? contentType[..semi] : contentType).Trim().ToLowerInvariant();
     }
@@ -93,18 +107,26 @@ public static class BodyFormatter
                 media.Contains("json") || media.Contains("xml") || media.Contains("javascript") ||
                 media.Contains("x-www-form-urlencoded") || media.Contains("graphql") ||
                 media is "application/x-ndjson" or "image/svg+xml" or "application/manifest+json")
+            {
                 return true;
+            }
+
             if (media.StartsWith("image/", StringComparison.Ordinal) || media.StartsWith("audio/", StringComparison.Ordinal) ||
                 media.StartsWith("video/", StringComparison.Ordinal) || media.StartsWith("font/", StringComparison.Ordinal) ||
                 media is "application/octet-stream" or "application/zip" or "application/pdf" or "application/wasm" or "application/x-protobuf" or "application/grpc")
+            {
                 return false;
+            }
         }
 
         // Unknown type: sniff the first few KB for binary bytes.
         var sample = data[..Math.Min(data.Length, 4096)];
         foreach (var b in sample)
         {
-            if (b == 0 || (b < 0x09) || (b > 0x0D && b < 0x20 && b != 0x1B)) return false;
+            if (b == 0 || (b < 0x09) || (b > 0x0D && b < 0x20 && b != 0x1B))
+            {
+                return false;
+            }
         }
         return true;
     }
@@ -118,11 +140,18 @@ public static class BodyFormatter
         if (prettyJson && media is not null && media.Contains("json") && data.Length < 8 * 1024 * 1024)
         {
             var pretty = TryPrettyJson(data, encoding);
-            if (pretty is not null) return Clip(pretty, maxChars);
+            if (pretty is not null)
+            {
+                return Clip(pretty, maxChars);
+            }
         }
 
         var text = encoding.GetString(data);
-        if (text.Length > 0 && text[0] == '﻿') text = text[1..];
+        if (text.Length > 0 && text[0] == '﻿')
+        {
+            text = text[1..];
+        }
+
         return Clip(text, maxChars);
     }
 
@@ -134,7 +163,10 @@ public static class BodyFormatter
             using var doc = JsonDocument.Parse(utf8, new JsonDocumentOptions { AllowTrailingCommas = true, CommentHandling = JsonCommentHandling.Skip });
             using var ms = new MemoryStream();
             using (var writer = new Utf8JsonWriter(ms, new JsonWriterOptions { Indented = true, Encoder = JavaScriptEncoder.UnsafeRelaxedJsonEscaping }))
+            {
                 doc.WriteTo(writer);
+            }
+
             return Encoding.UTF8.GetString(ms.ToArray());
         }
         catch (JsonException)
@@ -153,7 +185,10 @@ public static class BodyFormatter
                 if (p.StartsWith("charset=", StringComparison.OrdinalIgnoreCase))
                 {
                     var name = p["charset=".Length..].Trim('"', '\'', ' ');
-                    try { return Encoding.GetEncoding(name); }
+                    try
+                    {
+                        return Encoding.GetEncoding(name);
+                    }
                     catch (ArgumentException) { }
                 }
             }
@@ -173,9 +208,19 @@ public static class BodyFormatter
             sb.Append(offset.ToString("X8", CultureInfo.InvariantCulture)).Append("  ");
             for (int i = 0; i < 16; i++)
             {
-                if (offset + i < length) sb.Append(data[offset + i].ToString("X2", CultureInfo.InvariantCulture)).Append(' ');
-                else sb.Append("   ");
-                if (i == 7) sb.Append(' ');
+                if (offset + i < length)
+                {
+                    sb.Append(data[offset + i].ToString("X2", CultureInfo.InvariantCulture)).Append(' ');
+                }
+                else
+                {
+                    sb.Append("   ");
+                }
+
+                if (i == 7)
+                {
+                    sb.Append(' ');
+                }
             }
             sb.Append(' ');
             for (int i = 0; i < 16 && offset + i < length; i++)
@@ -185,7 +230,11 @@ public static class BodyFormatter
             }
             sb.Append('\n');
         }
-        if (data.Length > length) sb.Append($"\n… [{data.Length - length:N0} more bytes not shown]");
+        if (data.Length > length)
+        {
+            sb.Append($"\n… [{data.Length - length:N0} more bytes not shown]");
+        }
+
         return sb.ToString();
     }
 
@@ -210,11 +259,19 @@ public static class BodyFormatter
     /// <summary>Status line and headers as they were received.</summary>
     public static string ResponseHeadText(Session s)
     {
-        if (!s.HasResponse) return "";
+        if (!s.HasResponse)
+        {
+            return "";
+        }
+
         var sb = new StringBuilder();
         sb.Append(string.IsNullOrEmpty(s.ResponseVersion) ? "HTTP/1.1" : s.ResponseVersion).Append(' ')
           .Append(s.StatusCode.ToString(CultureInfo.InvariantCulture));
-        if (s.ReasonPhrase.Length > 0) sb.Append(' ').Append(s.ReasonPhrase);
+        if (s.ReasonPhrase.Length > 0)
+        {
+            sb.Append(' ').Append(s.ReasonPhrase);
+        }
+
         sb.Append("\r\n");
         s.ResponseHeaders.AppendTo(sb);
         return sb.ToString();

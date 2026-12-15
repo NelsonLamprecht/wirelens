@@ -12,17 +12,28 @@ public static class Ffmpeg
         if (!string.IsNullOrWhiteSpace(configuredPath))
         {
             var p = configuredPath.Trim().Trim('"');
-            if (Directory.Exists(p)) p = Path.Combine(p, ExeName);
+            if (Directory.Exists(p))
+            {
+                p = Path.Combine(p, ExeName);
+            }
+
             return File.Exists(p) ? p : null;
         }
 
         foreach (var dir in (Environment.GetEnvironmentVariable("PATH") ?? "").Split(Path.PathSeparator))
         {
-            if (string.IsNullOrWhiteSpace(dir)) continue;
+            if (string.IsNullOrWhiteSpace(dir))
+            {
+                continue;
+            }
+
             try
             {
                 var candidate = Path.Combine(dir.Trim('"'), ExeName);
-                if (File.Exists(candidate)) return candidate;
+                if (File.Exists(candidate))
+                {
+                    return candidate;
+                }
             }
             catch (ArgumentException) { }
         }
@@ -40,7 +51,12 @@ public static class Ffmpeg
                 Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.ProgramFiles), "ffmpeg", "bin", ExeName),
             ];
             foreach (var c in common)
-                if (File.Exists(c)) return c;
+            {
+                if (File.Exists(c))
+                {
+                    return c;
+                }
+            }
         }
         return null;
     }
@@ -61,7 +77,10 @@ public static class Ffmpeg
         psi.ArgumentList.Add("-nostdin");
         psi.ArgumentList.Add("-loglevel");
         psi.ArgumentList.Add("error");
-        foreach (var a in arguments) psi.ArgumentList.Add(a);
+        foreach (var a in arguments)
+        {
+            psi.ArgumentList.Add(a);
+        }
 
         using var process = Process.Start(psi) ?? throw new InvalidOperationException("Couldn't start ffmpeg.");
         var errors = new StringBuilder();
@@ -69,7 +88,12 @@ public static class Ffmpeg
         {
             string? line;
             while ((line = await process.StandardError.ReadLineAsync(ct).ConfigureAwait(false)) is not null)
-                if (errors.Length < 8000) errors.AppendLine(line);
+            {
+                if (errors.Length < 8000)
+                {
+                    errors.AppendLine(line);
+                }
+            }
         }, ct);
         var stdout = process.StandardOutput.BaseStream.CopyToAsync(Stream.Null, ct);
 
@@ -80,7 +104,11 @@ public static class Ffmpeg
         }
         catch (OperationCanceledException)
         {
-            try { process.Kill(entireProcessTree: true); } catch (InvalidOperationException) { }
+            try
+            {
+                process.Kill(entireProcessTree: true);
+            }
+            catch (InvalidOperationException) { }
             throw;
         }
         return (process.ExitCode, errors.ToString().Trim());

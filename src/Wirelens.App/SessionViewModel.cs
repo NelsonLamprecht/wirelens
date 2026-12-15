@@ -90,7 +90,11 @@ public sealed class SessionViewModel(Session session) : INotifyPropertyChanged
 
     public bool Matches(string filter)
     {
-        if (string.IsNullOrWhiteSpace(filter)) return true;
+        if (string.IsNullOrWhiteSpace(filter))
+        {
+            return true;
+        }
+
         return Contains(Session.Url) || Contains(Session.Method) || Contains(ResultText) ||
                Contains(ProcessText) || Contains(TypeText);
 
@@ -99,10 +103,18 @@ public sealed class SessionViewModel(Session session) : INotifyPropertyChanged
 
     private static string ShortType(string? mediaType)
     {
-        if (mediaType is null) return "";
+        if (mediaType is null)
+        {
+            return "";
+        }
+
         int slash = mediaType.IndexOf('/');
         var sub = slash >= 0 ? mediaType[(slash + 1)..] : mediaType;
-        if (sub.StartsWith("x-", StringComparison.Ordinal)) sub = sub[2..];
+        if (sub.StartsWith("x-", StringComparison.Ordinal))
+        {
+            sub = sub[2..];
+        }
+
         return sub switch
         {
             "javascript" or "ecmascript" => "js",

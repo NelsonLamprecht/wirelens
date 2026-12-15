@@ -53,7 +53,10 @@ public static class WindowsSystemProxy
     /// <summary>Restores the settings saved by <see cref="Enable"/>. Returns false if there was nothing to restore.</summary>
     public static bool Restore(string backupFile)
     {
-        if (!File.Exists(backupFile)) return false;
+        if (!File.Exists(backupFile))
+        {
+            return false;
+        }
 
         ProxySettings? saved = null;
         try
@@ -84,8 +87,14 @@ public static class WindowsSystemProxy
 
     private static void SetOrDelete(RegistryKey key, string name, string? value)
     {
-        if (value is null) key.DeleteValue(name, throwOnMissingValue: false);
-        else key.SetValue(name, value, RegistryValueKind.String);
+        if (value is null)
+        {
+            key.DeleteValue(name, throwOnMissingValue: false);
+        }
+        else
+        {
+            key.SetValue(name, value, RegistryValueKind.String);
+        }
     }
 
     private const int INTERNET_OPTION_SETTINGS_CHANGED = 39;

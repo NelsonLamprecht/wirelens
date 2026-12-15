@@ -1,0 +1,7 @@
+<Project>
+  <!-- Applies to every project: run the .editorconfig code-style rules during build so that
+       violations marked as errors (braces, formatting) fail the build locally and in CI. -->
+  <PropertyGroup>
+    <EnforceCodeStyleInBuild>true</EnforceCodeStyleInBuild>
+  </PropertyGroup>
+</Project>

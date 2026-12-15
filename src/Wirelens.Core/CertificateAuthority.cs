@@ -53,9 +53,13 @@ public sealed class CertificateAuthority : IDisposable
                 var pfx = Unprotect(File.ReadAllBytes(path));
                 var loaded = X509CertificateLoader.LoadPkcs12(pfx, null, flags);
                 if (loaded.HasPrivateKey && loaded.NotAfter > DateTime.Now.AddDays(30))
+                {
                     root = loaded;
+                }
                 else
+                {
                     loaded.Dispose();
+                }
             }
             catch (CryptographicException)
             {
@@ -116,8 +120,15 @@ public sealed class CertificateAuthority : IDisposable
         var request = new CertificateRequest(name.Build(), _leafKey, HashAlgorithmName.SHA256);
 
         var san = new SubjectAlternativeNameBuilder();
-        if (IPAddress.TryParse(host.Trim('[', ']'), out var ip)) san.AddIpAddress(ip);
-        else san.AddDnsName(host);
+        if (IPAddress.TryParse(host.Trim('[', ']'), out var ip))
+        {
+            san.AddIpAddress(ip);
+        }
+        else
+        {
+            san.AddDnsName(host);
+        }
+
         request.CertificateExtensions.Add(san.Build());
         request.CertificateExtensions.Add(new X509BasicConstraintsExtension(false, false, 0, false));
         request.CertificateExtensions.Add(new X509KeyUsageExtension(X509KeyUsageFlags.DigitalSignature, true));
@@ -128,7 +139,10 @@ public sealed class CertificateAuthority : IDisposable
 
         var notBefore = DateTimeOffset.UtcNow.AddDays(-1);
         var notAfter = DateTimeOffset.UtcNow.AddDays(397); // browsers reject leaf certificates valid longer than 398 days
-        if (notAfter > RootCertificate.NotAfter) notAfter = RootCertificate.NotAfter;
+        if (notAfter > RootCertificate.NotAfter)
+        {
+            notAfter = RootCertificate.NotAfter;
+        }
 
         var serial = RandomNumberGenerator.GetBytes(16);
         serial[0] &= 0x7F;
@@ -181,7 +195,10 @@ public sealed class CertificateAuthority : IDisposable
     {
         foreach (var entry in _cache.Values)
         {
-            if (entry.IsValueCreated) entry.Value.Dispose();
+            if (entry.IsValueCreated)
+            {
+                entry.Value.Dispose();
+            }
         }
         _cache.Clear();
         _leafKey.Dispose();
@@ -193,16 +210,27 @@ public sealed class CertificateAuthority : IDisposable
     private static byte[] Protect(byte[] data)
     {
         if (OperatingSystem.IsWindows())
+        {
             return [1, .. Dpapi.Protect(data)];
+        }
+
         return [0, .. data];
     }
 
     private static byte[] Unprotect(byte[] file)
     {
-        if (file.Length < 2) throw new CryptographicException("Root certificate file is empty.");
+        if (file.Length < 2)
+        {
+            throw new CryptographicException("Root certificate file is empty.");
+        }
+
         if (file[0] == 1)
         {
-            if (!OperatingSystem.IsWindows()) throw new CryptographicException("Root certificate was protected on Windows.");
+            if (!OperatingSystem.IsWindows())
+            {
+                throw new CryptographicException("Root certificate was protected on Windows.");
+            }
+
             return Dpapi.Unprotect(file[1..]);
         }
         return file[1..];
@@ -246,7 +274,11 @@ internal static class Dpapi
             bool ok = protect
                 ? CryptProtectData(ref input, "wirelens Root CA", IntPtr.Zero, IntPtr.Zero, IntPtr.Zero, CRYPTPROTECT_UI_FORBIDDEN, ref output)
                 : CryptUnprotectData(ref input, IntPtr.Zero, IntPtr.Zero, IntPtr.Zero, IntPtr.Zero, CRYPTPROTECT_UI_FORBIDDEN, ref output);
-            if (!ok) throw new CryptographicException(Marshal.GetLastWin32Error());
+            if (!ok)
+            {
+                throw new CryptographicException(Marshal.GetLastWin32Error());
+            }
+
             try
             {
                 var result = new byte[output.cbData];

@@ -19,7 +19,9 @@ public sealed class HeaderList : IEnumerable<KeyValuePair<string, string>>
         foreach (var item in _items)
         {
             if (string.Equals(item.Key, name, StringComparison.OrdinalIgnoreCase))
+            {
                 return item.Value;
+            }
         }
         return null;
     }
@@ -42,7 +44,9 @@ public sealed class HeaderList : IEnumerable<KeyValuePair<string, string>>
         for (int i = _items.Count - 1; i > index; i--)
         {
             if (string.Equals(_items[i].Key, name, StringComparison.OrdinalIgnoreCase))
+            {
                 _items.RemoveAt(i);
+            }
         }
     }
 
@@ -52,14 +56,23 @@ public sealed class HeaderList : IEnumerable<KeyValuePair<string, string>>
         foreach (var item in _items)
         {
             if (!string.Equals(item.Key, name, StringComparison.OrdinalIgnoreCase))
+            {
                 continue;
+            }
+
             foreach (var part in item.Value.Split(','))
             {
                 var t = part.Trim();
                 int semi = t.IndexOf(';');
-                if (semi >= 0) t = t[..semi].Trim();
+                if (semi >= 0)
+                {
+                    t = t[..semi].Trim();
+                }
+
                 if (string.Equals(t, token, StringComparison.OrdinalIgnoreCase))
+                {
                     return true;
+                }
             }
         }
         return false;
@@ -75,7 +88,9 @@ public sealed class HeaderList : IEnumerable<KeyValuePair<string, string>>
     public void AppendTo(StringBuilder sb)
     {
         foreach (var item in _items)
+        {
             sb.Append(item.Key).Append(": ").Append(item.Value).Append("\r\n");
+        }
     }
 
     public IEnumerator<KeyValuePair<string, string>> GetEnumerator() => _items.GetEnumerator();

@@ -25,14 +25,20 @@ public sealed class AppSettings
         try
         {
             if (File.Exists(path))
+            {
                 settings = JsonSerializer.Deserialize(File.ReadAllText(path), SettingsJsonContext.Default.AppSettings);
+            }
         }
         catch (Exception ex) when (ex is JsonException or IOException or UnauthorizedAccessException)
         {
             // Unreadable settings: start from defaults.
         }
         settings ??= new AppSettings();
-        if (string.IsNullOrWhiteSpace(settings.SaveFolder)) settings.SaveFolder = DefaultSaveFolder;
+        if (string.IsNullOrWhiteSpace(settings.SaveFolder))
+        {
+            settings.SaveFolder = DefaultSaveFolder;
+        }
+
         settings.FilePath = path;
         return settings;
     }

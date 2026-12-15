@@ -25,7 +25,11 @@ internal sealed class HttpStreamReader
 
     private async ValueTask<bool> FillAsync(CancellationToken ct)
     {
-        if (_pos < _len) return true;
+        if (_pos < _len)
+        {
+            return true;
+        }
+
         _pos = 0;
         _len = await _stream.ReadAsync(_buffer, ct).ConfigureAwait(false);
         return _len > 0;
@@ -39,7 +43,11 @@ internal sealed class HttpStreamReader
         {
             if (!await FillAsync(ct).ConfigureAwait(false))
             {
-                if (line.WrittenCount == 0) return null;
+                if (line.WrittenCount == 0)
+                {
+                    return null;
+                }
+
                 throw new IOException("Connection closed in the middle of a line.");
             }
 
@@ -55,12 +63,17 @@ internal sealed class HttpStreamReader
             line.Write(span);
             _pos = _len;
             if (line.WrittenCount > maxLength)
+            {
                 throw new HttpProtocolException("Header line is too long.");
+            }
         }
 
         var bytes = line.WrittenSpan;
         if (bytes.Length > 0 && bytes[^1] == (byte)'\r')
+        {
             bytes = bytes[..^1];
+        }
+
         return Encoding.Latin1.GetString(bytes);
     }
 
@@ -91,7 +104,11 @@ internal sealed class HttpStreamReader
     /// <summary>Returns the next byte without consuming it, or -1 at end of stream.</summary>
     public async ValueTask<int> PeekByteAsync(CancellationToken ct)
     {
-        if (!await FillAsync(ct).ConfigureAwait(false)) return -1;
+        if (!await FillAsync(ct).ConfigureAwait(false))
+        {
+            return -1;
+        }
+
         return _buffer[_pos];
     }
 }
@@ -132,7 +149,11 @@ internal sealed class ReaderStream(HttpStreamReader reader) : Stream
 
     protected override void Dispose(bool disposing)
     {
-        if (disposing) _inner.Dispose();
+        if (disposing)
+        {
+            _inner.Dispose();
+        }
+
         base.Dispose(disposing);
     }
 }

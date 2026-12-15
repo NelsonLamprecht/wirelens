@@ -37,7 +37,11 @@ public partial class App : Application
     private static void BringExistingWindowToFront()
     {
         IntPtr hwnd = FindWindow(null, MainWindow.WindowTitle);
-        if (hwnd == IntPtr.Zero) return;
+        if (hwnd == IntPtr.Zero)
+        {
+            return;
+        }
+
         ShowWindow(hwnd, SW_RESTORE);
         SetForegroundWindow(hwnd);
     }
