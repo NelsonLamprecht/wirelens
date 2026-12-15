@@ -101,6 +101,13 @@ The Windows App SDK is bundled, so nothing needs to be installed.
 dotnet publish src\Wirelens.App -c Release -p:Platform=x64 -o publish
 ```
 
+**Releases:** each version is on the repository's **Releases** page as
+`wirelens-<version>-win-x64.zip` and `wirelens-<version>-win-arm64.zip` (app plus the console
+version in `cli\`), with a `SHA256SUMS.txt`. Versions follow [semantic versioning](https://semver.org).
+To make one, run **Actions > Release > Run workflow** on `main` and choose `patch`, `minor` or
+`major` (plus an optional pre-release label such as `beta.1`), or push a tag like `v1.2.3`. The
+release is built, tested and smoke tested the same way as `main`.
+
 **Prebuilt copies:** every pull request and every push to `main` is built on GitHub Actions for
 x64 and ARM64, including the console version. Open the run under the repository's **Actions** tab
 and download `wirelens-win-x64` (or `-arm64`) from **Artifacts**, unzip it, and run
