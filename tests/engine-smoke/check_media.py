@@ -1,12 +1,12 @@
 #!/usr/bin/env python3
 """Verify wirelens --media output.
-usage: check_media.py SAVED_DIR CLI_LOG EXPECTED_FILES EXPECTED_SKIPPED DURATION...
+usage: check_media.py SAVED_DIR CLI_LOG EXPECTED_FILES EXPECTED_PROTECTED EXPECTED_UNSUPPORTED DURATION...
 """
 import json, os, re, subprocess, sys
 
 saved_dir, log_path = sys.argv[1], sys.argv[2]
-want_files, want_skipped = int(sys.argv[3]), int(sys.argv[4])
-want_durs = sorted(float(x) for x in sys.argv[5:])
+want_files, want_protected, want_unsupported = int(sys.argv[3]), int(sys.argv[4]), int(sys.argv[5])
+want_durs = sorted(float(x) for x in sys.argv[6:])
 ok = True
 
 
@@ -25,12 +25,13 @@ for l in skipped:
     print("   ", l.strip())
 if len(files) != want_files:
     bad(f"expected {want_files} saved files, found {len(files)}: {files}")
-if len(skipped) != want_skipped or len(protected) != want_skipped:
-    bad(f"expected {want_skipped} items skipped as protected, got {len(skipped)} skipped / {len(protected)} protected")
+if len(protected) != want_protected or len(skipped) - len(protected) != want_unsupported:
+    bad(f"expected {want_protected} items skipped as protected and {want_unsupported} as unsupported, "
+        f"got {len(protected)} and {len(skipped) - len(protected)}")
 
 durs = []
 for f in files:
-    p = subprocess.run(["ffprobe", "-v", "error", "-show_entries", "format=duration:stream=codec_type",
+    p = subprocess.run(["ffprobe", "-v", "error", "-show_entries", "format=duration:stream=codec_type,start_time",
                         "-of", "json", f], capture_output=True, text=True)
     try:
         info = json.loads(p.stdout)
@@ -40,11 +41,19 @@ for f in files:
         bad(f"{os.path.basename(f)}: ffprobe failed ({e}) {p.stderr.strip()}")
         continue
     durs.append(d)
+    if "sabr_Middle" in f:
+        # Captured audio starts 4 s before captured video; the saved file must keep that distance.
+        start = {s["codec_type"]: float(s["start_time"]) for s in info["streams"]}
+        if abs(start["video"] - start["audio"] - 4) > 0.1:
+            bad(f"{os.path.basename(f)}: audio and video are out of sync (start times {start})")
     if not {"video", "audio"} <= kinds:
         bad(f"{os.path.basename(f)}: streams {sorted(kinds)}, need video+audio")
     dec = subprocess.run(["ffmpeg", "-v", "error", "-i", f, "-f", "null", "-"], capture_output=True, text=True)
-    if dec.stderr.strip() or dec.returncode != 0:
-        bad(f"{os.path.basename(f)}: ffmpeg decode errors: {dec.stderr.strip()[:300]}")
+    # ffmpeg 8.0 prints this once for every Opus track in WebM, even in files it has just encoded itself,
+    # and still decodes every packet. Real damage produces other messages as well.
+    errors = [l for l in dec.stderr.splitlines() if l.strip() and not l.endswith("Error parsing Opus packet header.")]
+    if errors or dec.returncode != 0:
+        bad(f"{os.path.basename(f)}: ffmpeg decode errors: {' '.join(errors)[:300]}")
     print(f"  {os.path.basename(f)}: {d:.2f}s streams={sorted(kinds)}")
 
 durs.sort()

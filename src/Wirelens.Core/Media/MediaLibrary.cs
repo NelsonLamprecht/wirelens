@@ -6,11 +6,11 @@ namespace Wirelens.Core.Media;
 
 /// <summary>
 /// Watches proxied traffic for video and audio, saves the pieces to a disk cache, groups them into
-/// media items (one per HLS playlist, DASH manifest or media file), and rebuilds playable files.
+/// media items (one per HLS playlist, DASH manifest, YouTube video or media file), and rebuilds playable files.
 /// Only what was actually delivered to the player is captured. Encrypted/DRM streams are detected
 /// and marked as protected; they are never decrypted or exported.
 /// </summary>
-public sealed class MediaLibrary : IResponseTap, IDisposable
+public sealed partial class MediaLibrary : IResponseTap, IDisposable
 {
     private const int MaxManifestBytes = 16 * 1024 * 1024;
 
@@ -103,6 +103,7 @@ public sealed class MediaLibrary : IResponseTap, IDisposable
                 return new ManifestSink(this, role, session);
 
             case MediaRole.Piece:
+            case MediaRole.Sabr:
                 if (CacheBytes >= _options.MaxCacheBytes)
                 {
                     if (!_cacheFullWarned)
@@ -112,7 +113,7 @@ public sealed class MediaLibrary : IResponseTap, IDisposable
                     }
                     return null;
                 }
-                return new PieceSink(this, CreatePiece(session));
+                return role == MediaRole.Sabr ? new SabrSink(this, session) : new PieceSink(this, CreatePiece(session));
 
             default:
                 return null;
@@ -143,11 +144,10 @@ public sealed class MediaLibrary : IResponseTap, IDisposable
             total = length;
         }
 
-        int n = Interlocked.Increment(ref _nextPiece);
         return new CapturedPiece
         {
             Url = MediaUrl.Normalize(session.Url),
-            FilePath = Path.Combine(_piecesDir, n.ToString(CultureInfo.InvariantCulture) + ".bin"),
+            FilePath = NextPiecePath(),
             ContentType = session.ResponseContentType,
             ContentEncoding = encoding,
             PageUrl = PageOf(session),
@@ -156,6 +156,9 @@ public sealed class MediaLibrary : IResponseTap, IDisposable
             ExpectedLength = expected,
         };
     }
+
+    private string NextPiecePath() =>
+        Path.Combine(_piecesDir, Interlocked.Increment(ref _nextPiece).ToString(CultureInfo.InvariantCulture) + ".bin");
 
     private static (long Start, long End, long? Total)? ParseContentRange(string? value)
     {
@@ -279,6 +282,8 @@ public sealed class MediaLibrary : IResponseTap, IDisposable
         public required MediaFormat Format { get; init; }
         public required string SourceUrl { get; init; }
         public string? PageUrl { get; set; }
+        /// <summary>Set when neither URL makes a useful name; otherwise the title comes from them.</summary>
+        public string? Title { get; init; }
         public DateTimeOffset FirstSeen { get; } = DateTimeOffset.Now;
         public DateTimeOffset LastUpdated { get; set; } = DateTimeOffset.Now;
         public bool IsProtected { get; set; }
@@ -573,7 +578,13 @@ public sealed class MediaLibrary : IResponseTap, IDisposable
             // An fMP4 init section is the one place encryption is declared, so inspect it as soon as it arrives.
             if (ownerTrack?.InitSlice?.Piece == piece)
             {
-                CheckInitForEncryption(owner, ownerTrack.InitSlice);
+                InspectInit(owner, ownerTrack);
+            }
+
+            // SABR doesn't state a bitrate, so estimate it: bytes captured so far over the playing time they cover.
+            if (ownerTrack is SegmentListTrack { DurationMs: > 0, Coverage: > 0 } estimated)
+            {
+                estimated.Bandwidth = (long)(estimated.CapturedBytes * 8000.0 / (estimated.DurationMs * estimated.Coverage.Value));
             }
 
             MaybeScheduleThumbnail(owner);
@@ -614,13 +625,10 @@ public sealed class MediaLibrary : IResponseTap, IDisposable
         item.ProtectionNote = $"This stream is encrypted ({how}), so it can't be saved. wirelens doesn't decrypt protected video.";
     }
 
-    // ISO-BMFF files are sequences of "boxes" identified by 4-character codes. "encv"/"enca" are the sample entries
-    // that replace avc1/mp4a etc. when a track is encrypted, and "pssh" carries DRM system data. A plain byte search
-    // is enough for this heuristic; boxes are not parsed.
-    /// <summary>Common Encryption marks protected fMP4 tracks with encv/enca sample entries and pssh boxes.</summary>
-    private static void CheckInitForEncryption(ItemState item, PieceSlice init)
+    /// <summary>Reads what the init section says about the track: whether it is encrypted, and the picture size.</summary>
+    private static void InspectInit(ItemState item, MediaTrack track)
     {
-        if (item.IsProtected || init.Length > 4 * 1024 * 1024)
+        if (track.InitSlice is not { Length: <= 4 * 1024 * 1024 } init)
         {
             return;
         }
@@ -629,12 +637,19 @@ public sealed class MediaLibrary : IResponseTap, IDisposable
         {
             using var ms = new MemoryStream();
             init.CopyTo(ms);
-            var bytes = ms.GetBuffer().AsSpan(0, (int)ms.Length);
-            if (bytes.IndexOf("encv"u8) >= 0 || bytes.IndexOf("enca"u8) >= 0 || bytes.IndexOf("pssh"u8) >= 0)
+            var info = InitSegment.Inspect(ms.GetBuffer().AsSpan(0, (int)ms.Length));
+            if (info.IsEncrypted && !item.IsProtected)
             {
                 item.IsProtected = true;
                 item.ProtectionNote = "This video's segments are encrypted (Common Encryption / DRM), so they can't be " +
                                       "saved. wirelens doesn't decrypt protected video.";
+            }
+
+            // Manifests usually give the size already; SABR doesn't.
+            if (track.Width == 0 && track.Height == 0)
+            {
+                track.Width = info.Width;
+                track.Height = info.Height;
             }
         }
         catch (IOException) { }
@@ -684,7 +699,7 @@ public sealed class MediaLibrary : IResponseTap, IDisposable
         double? coverage = main?.Coverage;
         bool canExport = !item.IsProtected && item.Unsupported is null && main is not null;
 
-        var summary = new List<string> { item.Format switch { MediaFormat.Hls => "HLS", MediaFormat.Dash => "DASH", _ => item.Tracks.FirstOrDefault()?.Container.ToUpperInvariant() ?? "File" } };
+        var summary = new List<string> { item.Format switch { MediaFormat.Hls => "HLS", MediaFormat.Dash => "DASH", MediaFormat.Sabr => "SABR", _ => item.Tracks.FirstOrDefault()?.Container.ToUpperInvariant() ?? "File" } };
         if (main is not null)
         {
             summary.Add(main.Label);
@@ -705,7 +720,7 @@ public sealed class MediaLibrary : IResponseTap, IDisposable
             : $"{BodyFormatter.FormatSize(bytes)} captured";
 
         return new MediaItemInfo(
-            item.Id, item.Format, MakeTitle(item.SourceUrl, item.PageUrl), HostOf(item.PageUrl ?? item.SourceUrl),
+            item.Id, item.Format, TitleOf(item), HostOf(item.PageUrl ?? item.SourceUrl),
             item.SourceUrl, item.PageUrl, item.FirstSeen, item.LastUpdated, item.IsProtected, item.ProtectionNote,
             item.IsLive, item.Unsupported, tracks, bytes, coverage, item.ThumbnailPath, canExport,
             string.Join(" · ", summary), status);
@@ -716,6 +731,8 @@ public sealed class MediaLibrary : IResponseTap, IDisposable
         "", "index", "master", "playlist", "manifest", "video", "videos", "stream", "main", "prog_index",
         "chunklist", "media", "watch", "embed", "player", "play", "default", "output", "out",
     };
+
+    private static string TitleOf(ItemState item) => item.Title ?? MakeTitle(item.SourceUrl, item.PageUrl);
 
     private static string MakeTitle(string sourceUrl, string? pageUrl)
     {
@@ -917,7 +934,7 @@ public sealed class MediaLibrary : IResponseTap, IDisposable
             videoPlan = primary?.Plan();
             audioPlan = audio?.Plan();
             audioMissing = primary?.Kind == MediaTrackKind.Video && audio is null;
-            baseName = SafeFileName(request.FileName ?? MakeTitle(item.SourceUrl, item.PageUrl)) +
+            baseName = SafeFileName(request.FileName ?? TitleOf(item)) +
                        " " + item.FirstSeen.ToString("yyyy-MM-dd HH.mm.ss", CultureInfo.InvariantCulture);
         }
 
@@ -989,6 +1006,15 @@ public sealed class MediaLibrary : IResponseTap, IDisposable
                     // Combine without re-encoding: -c copy remuxes the streams into a new container. Video comes from
                     // input 0 and audio from input 1; "0:v?"/"0:a?" use "?" so a missing stream type isn't an error.
                     var args = new List<string> { "-y" };
+                    bool separateTracks = videoFile is not null && audioFile is not null;
+                    if (separateTracks)
+                    {
+                        // By default ffmpeg shifts each input to start at 0. If playback began mid-video, the first captured
+                        // video and audio segments rarely start at the same moment, so that would put them out of sync.
+                        // Keep the original timestamps here; make_zero below then shifts both tracks by the same amount.
+                        args.Add("-copyts");
+                    }
+
                     if (videoFile is not null)
                     {
                         args.Add("-i");
@@ -999,9 +1025,9 @@ public sealed class MediaLibrary : IResponseTap, IDisposable
                         args.Add("-i");
                         args.Add(audioFile);
                     }
-                    if (videoFile is not null && audioFile is not null)
+                    if (separateTracks)
                     {
-                        args.AddRange(["-map", "0:v:0", "-map", "1:a:0"]);
+                        args.AddRange(["-map", "0:v:0", "-map", "1:a:0", "-avoid_negative_ts", "make_zero"]);
                     }
                     else
                     {

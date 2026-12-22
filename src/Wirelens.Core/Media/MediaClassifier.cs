@@ -1,6 +1,6 @@
 namespace Wirelens.Core.Media;
 
-internal enum MediaRole { None, HlsPlaylist, DashManifest, Piece }
+internal enum MediaRole { None, HlsPlaylist, DashManifest, Piece, Sabr }
 
 /// <summary>Decides from URL and headers whether a response is part of a video or audio stream.</summary>
 internal static class MediaClassifier
@@ -43,6 +43,11 @@ internal static class MediaClassifier
         if (media == "application/dash+xml" || ext == ".mpd")
         {
             return MediaRole.DashManifest;
+        }
+
+        if (media == "application/vnd.yt-ump")
+        {
+            return MediaRole.Sabr;
         }
 
         if (media.StartsWith("video/", StringComparison.Ordinal) || media.StartsWith("audio/", StringComparison.Ordinal) ||

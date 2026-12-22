@@ -1,7 +1,9 @@
 #!/usr/bin/env python3
-"""HTTPS static file server with Range support and media content types."""
-import argparse, os, re, ssl
+"""HTTPS static file server with Range support and media content types, plus a fake SABR endpoint."""
+import argparse, json, os, re, ssl
 from http.server import SimpleHTTPRequestHandler, ThreadingHTTPServer
+
+import sabr
 
 TYPES = {".m3u8": "application/vnd.apple.mpegurl", ".ts": "video/mp2t", ".m4s": "video/iso.segment",
          ".mpd": "application/dash+xml", ".mp4": "video/mp4", ".m4a": "audio/mp4",
@@ -45,6 +47,26 @@ class H(SimpleHTTPRequestHandler):
         self.send_header("Accept-Ranges", "bytes")
         self.end_headers()
         self.wfile.write(body)
+
+    def do_POST(self):
+        """POST /videoplayback: the JSON body lists the UMP parts to send (see sabr.build)."""
+        request = json.loads(self.rfile.read(int(self.headers["Content-Length"])))
+        body = sabr.build(ROOT, request["parts"])
+        if request.get("cut"):
+            body = body[:-request["cut"]]
+        self.send_response(200)
+        self.send_header("Content-Type", "application/vnd.yt-ump")
+        self.send_header("Transfer-Encoding", "chunked")
+        self.end_headers()
+        # Odd chunk sizes, so parts (and the integers in their headers) are split across reads.
+        pos, sizes = 0, [1, 2, 3, 5, 7, 1, 4099, 13, 65537]
+        while pos < len(body):
+            chunk = body[pos:pos + sizes[0]]
+            sizes.append(sizes.pop(0))
+            self.wfile.write(b"%x\r\n%s\r\n" % (len(chunk), chunk))
+            self.wfile.flush()
+            pos += len(chunk)
+        self.wfile.write(b"0\r\n\r\n")
 
 
 if __name__ == "__main__":
